@@ -2,7 +2,7 @@ import type { DashboardResourceResult } from "../../shared/contracts";
 import { DataTable } from "./AccountPages";
 import { Failure } from "./DashboardPages";
 import { read } from "./page-data";
-import { parseBuildings, parseEquipments, parseVehicles, vehicleCategories } from "./dashboard-model";
+import { parseBuildings, parseEquipments, parseVehicles, vehicleCategoryInfo } from "./dashboard-model";
 import catalog from "./data/equipments.json";
 
 export function EquipmentsPage({ result, buildingsResult, vehiclesResult, selectedType = null, onShowDetails, onBack }: {
@@ -37,8 +37,7 @@ export function EquipmentsPage({ result, buildingsResult, vehiclesResult, select
   }))];
   const categories = categoryNames.map((category) => ({
     category,
-    name: vehicleCategories.find((entry) => entry.category === category)?.name ?? category,
-    tone: vehicleCategories.find((entry) => entry.category === category)?.tone ?? "",
+    ...vehicleCategoryInfo(category),
     types: [...types].filter(([type]) => {
       const assigned = catalog.find((entry) => entry.id === type)?.categories ?? [];
       return assigned.length ? assigned.includes(category) : category === "Overige";

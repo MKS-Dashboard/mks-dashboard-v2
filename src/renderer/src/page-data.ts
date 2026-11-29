@@ -1,5 +1,26 @@
 import { dashboardResources, type DashboardData, type DashboardResourceResult } from "../../shared/contracts";
 
+export type VehicleStatusSelection = {
+  mode: "include" | "exclude";
+  statuses: (number | null)[];
+};
+
+export function parseVehicleStatusSelection(raw: string): VehicleStatusSelection {
+  const value: unknown = JSON.parse(raw);
+  if (typeof value !== "object" || value === null ||
+      !("mode" in value) || (value.mode !== "include" && value.mode !== "exclude") ||
+      !("statuses" in value) || !Array.isArray(value.statuses) ||
+      !value.statuses.every((status: unknown) => status === null ||
+        typeof status === "number" && Number.isSafeInteger(status) && status >= 0)) {
+    throw new Error("De opgeslagen voertuigstatusfilter is ongeldig.");
+  }
+  return { mode: value.mode, statuses: [...new Set(value.statuses)] };
+}
+
+export function vehicleStatusIncluded(selection: VehicleStatusSelection, status: number | null): boolean {
+  return selection.statuses.includes(status) === (selection.mode === "include");
+}
+
 export function read<T>(result: DashboardResourceResult, parse: (data: unknown) => T):
   { ok: true; value: T } | { ok: false; error: string } {
   if (!result.ok) return result;

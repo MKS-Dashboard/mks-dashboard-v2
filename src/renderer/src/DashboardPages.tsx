@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { recordAppIssue } from "./error-report";
 import { DataTable } from "./AccountPages";
-import { read } from "./page-data";
+import { read, vehicleStatusIncluded, type VehicleStatusSelection } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
   buildingOverview, capacityOverview, parseBuildings, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
@@ -34,7 +34,7 @@ export function Table({ title, headers, rows, tone = "", empty = "Geen gegevens 
 
 type StatusFilter = {
   statuses: (number | null)[];
-  hidden: (number | null)[];
+  selection: VehicleStatusSelection;
   onChange: (status: number | null, included: boolean) => void;
   onReset: () => void;
 };
@@ -45,6 +45,7 @@ type VehicleListProps = {
 };
 
 function VehicleStatusFilter({ filter }: { filter: StatusFilter }) {
+  const active = filter.selection.mode === "include" || filter.selection.statuses.length > 0;
   const menuRef = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     function closeOutside(event: PointerEvent) {
@@ -61,13 +62,13 @@ function VehicleStatusFilter({ filter }: { filter: StatusFilter }) {
       event.currentTarget.querySelector("summary")?.focus();
     }
   }}>
-    <summary className="button button-secondary">Filter op status{filter.hidden.length > 0 ? ` (${count(filter.hidden.length)} uit)` : ""}</summary>
+    <summary className="button button-secondary">Filter op status{active ? " (actief)" : ""}</summary>
     <div className="vehicle-status-menu">
       {filter.statuses.length === 0 ? <p>Geen statussen beschikbaar.</p> : filter.statuses.map((status) =>
         <label className="progress-setting" key={status ?? "unknown"}><span>{vehicleStatusLabel(status)}</span>
-          <input type="checkbox" className="settings-toggle" checked={!filter.hidden.includes(status)}
+          <input type="checkbox" className="settings-toggle" checked={vehicleStatusIncluded(filter.selection, status)}
             onChange={(event) => filter.onChange(status, event.target.checked)} /></label>)}
-      {filter.hidden.length > 0 && <button type="button" className="button button-secondary" onClick={() => {
+      {active && <button type="button" className="button button-secondary" onClick={() => {
         filter.onReset();
         menuRef.current?.querySelector("summary")?.focus();
       }}>Alles tonen</button>}
@@ -75,24 +76,29 @@ function VehicleStatusFilter({ filter }: { filter: StatusFilter }) {
   </details>;
 }
 
-export function VehiclesSection({ result, buildingsResult, selectedType, gameVersion, onShowDetails, onBack }: {
+export function VehiclesSection({ result, buildingsResult, selectedType, gameVersion, selection, onSelectionChange, onShowDetails, onBack }: {
   result: DashboardResourceResult;
   buildingsResult: DashboardResourceResult;
   selectedType: number | null;
   gameVersion: "brandweer" | "politie";
+  selection: VehicleStatusSelection;
+  onSelectionChange: (selection: VehicleStatusSelection) => void;
   onShowDetails: (id: number) => void;
   onBack: () => void;
 }) {
-  const [hidden, setHidden] = useState<(number | null)[]>([]);
   const parsed = read(result, parseVehicleUsage);
   if (!parsed.ok) return <Failure message={parsed.error} />;
   const statuses = [...new Set(parsed.value.map((vehicle) => vehicle.status))]
     .sort((a, b) => a === null ? 1 : b === null ? -1 : a - b);
   const statusFilter: StatusFilter = {
-    statuses, hidden,
-    onChange: (status, included) => setHidden((previous) =>
-      included ? previous.filter((item) => item !== status) : [...previous, status]),
-    onReset: () => setHidden([]),
+    statuses, selection,
+    onChange: (status, included) => {
+      const shouldStore = included === (selection.mode === "include");
+      onSelectionChange({ ...selection, statuses: shouldStore
+        ? [...selection.statuses.filter((item) => item !== status), status]
+        : selection.statuses.filter((item) => item !== status) });
+    },
+    onReset: () => onSelectionChange({ mode: "exclude", statuses: [] }),
   };
   return selectedType === null
     ? <VehiclesPage result={result} vehicles={parsed.value} statusFilter={statusFilter} onShowDetails={onShowDetails} />
@@ -106,7 +112,7 @@ export function VehiclesPage({ result, vehicles, statusFilter, onShowDetails }: 
   const [search, setSearch] = useState("");
   const parsed = vehicles ? { ok: true as const, value: vehicles } : read(result, parseVehicleUsage);
   if (!parsed.ok) return <Failure message={parsed.error} />;
-  const overview = vehicleOverview(parsed.value.filter((vehicle) => !statusFilter?.hidden.includes(vehicle.status)));
+  const overview = vehicleOverview(parsed.value.filter((vehicle) => !statusFilter || vehicleStatusIncluded(statusFilter.selection, vehicle.status)));
   const matches = (name: string, description = "") =>
     `${name} ${description}`.toLocaleLowerCase("nl").includes(search.trim().toLocaleLowerCase("nl"));
   const sections = overview.categories.map((category) => ({
@@ -119,7 +125,7 @@ export function VehiclesPage({ result, vehicles, statusFilter, onShowDetails }: 
   return (
     <div className="report-page">
       <div className="section-heading">
-        <div><h2>Je hebt {count(overview.total)} voertuigen {statusFilter?.hidden.length ? "met geselecteerde status" : "in totaal"}.</h2><p>Aantallen per hulpdienst, voertuigtype en groep.</p></div>
+        <div><h2>Je hebt {count(overview.total)} voertuigen {statusFilter && (statusFilter.selection.mode === "include" || statusFilter.selection.statuses.length) ? "met geselecteerde status" : "in totaal"}.</h2><p>Aantallen per hulpdienst, voertuigtype en groep.</p></div>
         <div className="vehicle-list-controls">
           <input className="search-input" type="search" aria-label="Zoeken in voertuigen" placeholder="Zoek type of groep..."
             value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -227,7 +233,10 @@ function VehicleUsageSettingsModal({ settings, types, onChange, error, onClose }
   </div>;
 }
 
-export function VehicleUsagePage({ result }: { result: DashboardResourceResult }) {
+export function VehicleUsagePage({ result, onSelectStatus }: {
+  result: DashboardResourceResult;
+  onSelectStatus: (type: number, status: number | null) => void;
+}) {
   const [search, setSearch] = useState("");
   const [settings, setSettings] = useState<VehicleUsageSettings>(defaultVehicleUsageSettings);
   const [settingsError, setSettingsError] = useState("");
@@ -294,26 +303,44 @@ export function VehicleUsagePage({ result }: { result: DashboardResourceResult }
       <div className={settings.compact ? "compact-capacity-grid" : "vehicle-usage-list"}>{types.map((type) => {
         const description = `${type.name}: ${type.statuses.map((item) => `${vehicleStatusLabel(item.status)}: ${count(item.count)}`).join(", ")}`;
         let offset = 0;
-        const gradient = type.statuses.map((item) => {
-          const start = offset;
-          offset += item.count / type.visibleTotal * 100;
-          return `${vehicleStatusColor(item.status)} ${start}% ${offset}%`;
-        }).join(", ");
         return <section className={`data-panel ${settings.compact ? "compact-capacity-panel vehicle-usage-compact" : "capacity-panel"}`} key={type.id}>
         <div className="capacity-label"><strong>{type.name}</strong><span>{count(type.visibleTotal)}
           {type.visibleTotal !== type.total && ` van ${count(type.total)}`} {type.total === 1 ? "voertuig" : "voertuigen"}</span></div>
         {settings.compact
-          ? <div className="capacity-circle vehicle-usage-circle" role="img" aria-label={description}
-              style={{ background: `conic-gradient(${gradient})` }}><span>{count(type.visibleTotal)}</span></div>
-          : <div className="vehicle-usage-track" role="img" aria-label={description}>
-              {type.statuses.map((item) => <div key={item.status ?? "unknown"} className="vehicle-usage-segment"
+          ? <div className="capacity-circle vehicle-usage-circle" role="group" aria-label={description}>
+              <svg viewBox="0 0 76 76" role="group" aria-label={`Statusverdeling ${type.name}`}>
+                {type.statuses.map((item) => {
+                  const start = offset;
+                  const percentage = item.count / type.visibleTotal * 100;
+                  offset += percentage;
+                  return <circle key={item.status ?? "unknown"} cx="38" cy="38" r="33.5" fill="none"
+                    stroke={vehicleStatusColor(item.status)} strokeWidth="9" pathLength="100"
+                    strokeDasharray={`${percentage} ${100 - percentage}`} strokeDashoffset={-start}
+                    role="button" tabIndex={0} aria-label={`${type.name}: ${vehicleStatusLabel(item.status)}: ${count(item.count)}`}
+                    onClick={() => onSelectStatus(type.id, item.status)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        onSelectStatus(type.id, item.status);
+                      }
+                    }} />;
+                })}
+              </svg>
+              <span>{count(type.visibleTotal)}</span>
+            </div>
+          : <div className="vehicle-usage-track" role="group" aria-label={description}>
+              {type.statuses.map((item) => <button type="button" key={item.status ?? "unknown"} className="vehicle-usage-segment"
+                aria-label={`${type.name}: ${vehicleStatusLabel(item.status)}: ${count(item.count)}`}
+                onClick={() => onSelectStatus(type.id, item.status)}
                 style={{ width: `${item.count / type.visibleTotal * 100}%`, backgroundColor: vehicleStatusColor(item.status) }} />)}
             </div>}
         <div className="vehicle-usage-legend">
-          {type.statuses.map((item) => <span key={item.status ?? "unknown"}>
+          {type.statuses.map((item) => <button type="button" key={item.status ?? "unknown"}
+            aria-label={`${type.name}: ${vehicleStatusLabel(item.status)}: ${count(item.count)}`}
+            onClick={() => onSelectStatus(type.id, item.status)}>
             <span className="vehicle-usage-swatch" aria-hidden="true" style={{ backgroundColor: vehicleStatusColor(item.status) }} />
             {vehicleStatusLabel(item.status)}: {count(item.count)}
-          </span>)}
+          </button>)}
         </div>
       </section>; })}</div>}
   </div>;
@@ -330,7 +357,7 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
   
   if (!parsed.ok) return <Failure message={parsed.error} />;
   
-  const vehicles = parsed.value.filter((v) => v.type === vehicleTypeId && !statusFilter?.hidden.includes(v.status));
+  const vehicles = parsed.value.filter((v) => v.type === vehicleTypeId && (!statusFilter || vehicleStatusIncluded(statusFilter.selection, v.status)));
   const vehicleInfo = getVehicleTypeInfo(vehicleTypeId);
   
   const buildingMap = new Map<number, string>();
@@ -353,7 +380,7 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
       <div className="section-heading">
         <div>
           <h2>{vehicleInfo?.name || `Voertuigen van type ${vehicleTypeId}`}</h2>
-          <p>Je hebt {count(vehicles.length)} voertuigen van dit type{statusFilter?.hidden.length ? " met geselecteerde status" : ""}.</p>
+          <p>Je hebt {count(vehicles.length)} voertuigen van dit type{statusFilter && (statusFilter.selection.mode === "include" || statusFilter.selection.statuses.length) ? " met geselecteerde status" : ""}.</p>
         </div>
         <div className="vehicle-list-controls">
           {statusFilter && <VehicleStatusFilter filter={statusFilter} />}
@@ -362,7 +389,7 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
       </div>
       {!buildingsParsed.ok && <Failure message={`Gebouwlocaties konden niet worden geladen: ${buildingsParsed.error}`} />}
       <DataTable title="Voertuigen"
-        headers={["ID", "Naam", "Type", "Gebouw"]} linkColumn={0} separateLinkButton rawColumns={[0]}
+        headers={["ID", "Naam", "Type", "Gebouw", "Status"]} linkColumn={0} separateLinkButton rawColumns={[0]}
         rows={vehicles.map((vehicle) => {
           return { url: getVehicleUrl(vehicle.id), cells: [
             vehicle.id ?? "—",
@@ -370,6 +397,7 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
             vehicleInfo?.name || `Type ${vehicle.type}`,
             vehicle.buildingId === undefined ? "Niet beschikbaar" :
               buildingMap.get(vehicle.buildingId) || `Gebouw ${vehicle.buildingId}`,
+            vehicleStatusLabel(vehicle.status),
           ] };
         })} />
     </div>

@@ -79,6 +79,18 @@ test("vehicle usage shows visible status counts, bar proportions, unknowns and e
   assert.equal(navigation.pageAllowed("vehicleUsage", true, "stable", false, false), true);
 });
 
+test("vehicle overview displays catalog services without a predefined presentation", () => {
+  const markup = renderToStaticMarkup(createElement(dashboardPages.VehiclesPage, {
+    result: { ok: true, data: [{ vehicle_type: 110 }, { vehicle_type: 144 }, { vehicle_type: 104 }] },
+  }));
+  assert.match(markup, /Militair \(1\)/);
+  assert.match(markup, /DAT-KMAR/);
+  assert.match(markup, /Incidentenbestrijding \(1\)/);
+  assert.match(markup, /DB-ICB/);
+  assert.match(markup, /Rijkswaterstaat \(1\)/);
+  assert.match(markup, /Berger-K/);
+});
+
 test("vehicle status filters apply to the overview and remain selected in vehicle details", async () => {
   const react = require("react");
   let state = [];
@@ -93,6 +105,7 @@ test("vehicle status filters apply to the overview and remain selected in vehicl
   };
   const pages = await loadModule("src/renderer/src/DashboardPages.tsx", { react: mockReact });
   let selectedType = null;
+  let selection = { mode: "exclude", statuses: [] };
   const props = {
     result: { ok: true, data: [
       { id: 1, caption: "Wagen een", vehicle_type: 1, fms_show: 2 },
@@ -101,10 +114,11 @@ test("vehicle status filters apply to the overview and remain selected in vehicl
       { id: 4, caption: "Andere type", vehicle_type: 2, fms_show: 4 },
     ] },
     buildingsResult: { ok: true, data: [] }, gameVersion: "brandweer", onShowDetails() {}, onBack() {},
+    onSelectionChange(value) { selection = value; },
   };
   const page = () => {
     cursor = 0;
-    return pages.VehiclesSection({ ...props, selectedType });
+    return pages.VehiclesSection({ ...props, selectedType, selection });
   };
   const html = () => renderToStaticMarkup(page());
   let child = page();
@@ -115,12 +129,15 @@ test("vehicle status filters apply to the overview and remain selected in vehicl
   assert.doesNotMatch(markup, /Details van AL/);
   selectedType = 1;
   child = page();
-  assert.deepEqual(child.props.statusFilter.hidden, [4]);
+  assert.deepEqual(child.props.statusFilter.selection, { mode: "exclude", statuses: [4] });
   markup = html();
   assert.match(markup, /2 voertuigen van dit type met geselecteerde status/);
   assert.match(markup, /Wagen een/);
   assert.match(markup, /Wagen drie/);
   assert.doesNotMatch(markup, /Wagen twee/);
+  assert.match(markup, /<th[^>]*>.*Status/);
+  assert.match(markup, /Ter Plaatse/);
+  assert.match(markup, /Status onbekend/);
   child.props.statusFilter.onChange(null, false);
   assert.doesNotMatch(html(), /Wagen drie/);
   child = page();
@@ -128,6 +145,25 @@ test("vehicle status filters apply to the overview and remain selected in vehicl
   assert.match(html(), /Wagen twee/);
   selectedType = null;
   assert.match(html(), /Je hebt 4 voertuigen in totaal/);
+  selection = { mode: "include", statuses: [null] };
+  selectedType = 1;
+  assert.match(html(), /Wagen drie/);
+  assert.doesNotMatch(html(), /Wagen een|Wagen twee/);
+  child = page();
+  child.props.statusFilter.onChange(4, true);
+  assert.match(html(), /Wagen twee/);
+  assert.doesNotMatch(html(), /Wagen een/);
+});
+
+test("vehicle status selections reject malformed storage and only include explicitly chosen statuses", () => {
+  const selection = pageData.parseVehicleStatusSelection('{"mode":"include","statuses":[null,2,2]}');
+  assert.deepEqual(selection, { mode: "include", statuses: [null, 2] });
+  assert.equal(pageData.vehicleStatusIncluded(selection, null), true);
+  assert.equal(pageData.vehicleStatusIncluded(selection, 4), false);
+  assert.equal(pageData.vehicleStatusIncluded({ mode: "exclude", statuses: [2] }, 4), true);
+  for (const raw of ["{", "{}", '{"mode":"include","statuses":[-1]}', '{"mode":"exclude","statuses":["2"]}']) {
+    assert.throws(() => pageData.parseVehicleStatusSelection(raw));
+  }
 });
 
 test("vehicle usage settings filter both chart views and survive reload", async () => {
@@ -155,6 +191,7 @@ test("vehicle usage settings filter both chart views and survive reload", async 
     { vehicle_type: 1, fms_show: 2 }, { vehicle_type: 1, fms_show: 0 },
     { vehicle_type: 9999, fms_show: null },
   ] };
+  const selections = [];
   const find = (element, predicate) => {
     if (!element || typeof element !== "object") return undefined;
     if (predicate(element)) return element;
@@ -162,7 +199,7 @@ test("vehicle usage settings filter both chart views and survive reload", async 
   };
   const page = () => {
     cursor = 0;
-    const element = pages.VehicleUsagePage({ result });
+    const element = pages.VehicleUsagePage({ result, onSelectStatus: (type, status) => selections.push([type, status]) });
     const pending = effects;
     effects = [];
     pending.forEach((effect) => effect());
@@ -179,11 +216,20 @@ test("vehicle usage settings filter both chart views and survive reload", async 
   };
   try {
     html();
+    find(page(), (element) => element.type === "button" && element.props.className === "vehicle-usage-segment" &&
+      element.props["aria-label"] === "TS 8/9: Ter Plaatse: 1").props.onClick();
+    assert.deepEqual(selections.pop(), [1, 2]);
     find(page(), (element) => element.props?.children === "Compact").props.onClick();
+    const unknownSegment = find(page(), (element) => element.type === "circle" &&
+      element.props["aria-label"] === "Onbekend voertuigtype 9999: Status onbekend: 1");
+    let prevented = false;
+    unknownSegment.props.onKeyDown({ key: " ", preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.deepEqual(selections.pop(), [9999, null]);
     open();
     toggle("Ter Plaatse", false);
     let markup = html();
-    assert.match(markup, /conic-gradient/);
+    assert.match(markup, /<circle/);
     assert.match(markup, /TS 8\/9: Status 0: 1/);
     assert.match(markup, /1 van 2 voertuigen/);
     assert.doesNotMatch(markup, /TS 8\/9: Status 0: 1, Ter Plaatse/);
@@ -198,7 +244,7 @@ test("vehicle usage settings filter both chart views and survive reload", async 
     state = [];
     html();
     markup = html();
-    assert.match(markup, /conic-gradient/);
+    assert.match(markup, /<circle/);
     assert.match(markup, /TS 8\/9: Status 0: 1/);
     assert.doesNotMatch(markup, /Onbekend voertuigtype 9999: Status/);
     find(page(), (element) => element.props?.children === "Normaal").props.onClick();

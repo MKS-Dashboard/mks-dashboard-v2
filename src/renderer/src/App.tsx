@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { BuildingsPage, ProgressPage, VehiclesSection, VehicleUsagePage } from "./DashboardPages";
-import { accountUsername, dashboardSessionStatus, read } from "./page-data";
+import { accountUsername, dashboardSessionStatus, parseVehicleStatusSelection, read, type VehicleStatusSelection } from "./page-data";
 import { schoolingRecords } from "./schoolings";
 import { defaultRefreshMinutes, parseRefreshMinutes, refreshCountdown, refreshDue } from "./refresh-interval";
 import { AccountPage, AlliancePage, BuildingDetailsPage, CreditsPage, DesktopIssuesOverview, SchoolingsPage, SuggestionsPage } from "./AccountPages";
@@ -267,6 +267,8 @@ function App() {
   const [refreshSettingsLoaded, setRefreshSettingsLoaded] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [selectedVehicleTypeId, setSelectedVehicleTypeId] = useState<number | null>(null);
+  const [vehicleStatusSelection, setVehicleStatusSelection] = useState<VehicleStatusSelection>({ mode: "exclude", statuses: [] });
+  const [vehicleStatusError, setVehicleStatusError] = useState("");
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string | null>(null);
   const [gameVersion, setGameVersion] = useState<"brandweer" | "politie">("brandweer");
   const sessionStatus = data ? dashboardSessionStatus(data) : "unverified";
@@ -276,7 +278,35 @@ function App() {
     if (error) recordAppIssue("App", error);
     if (usageError) recordAppIssue("Gebruiksregistratie", usageError);
     if (refreshSettingError) recordAppIssue("Instellingen", refreshSettingError);
-  }, [error, usageError, refreshSettingError]);
+    if (vehicleStatusError) recordAppIssue("Voertuigstatusfilter", vehicleStatusError);
+  }, [error, usageError, refreshSettingError, vehicleStatusError]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("mks-vehicle-status-filter");
+      if (saved !== null) setVehicleStatusSelection(parseVehicleStatusSelection(saved));
+    } catch (cause) {
+      setVehicleStatusError(cause instanceof Error ? cause.message : "De voertuigstatusfilter kon niet worden geladen.");
+    }
+  }, []);
+
+  function changeVehicleStatusSelection(selection: VehicleStatusSelection): boolean {
+    try {
+      localStorage.setItem("mks-vehicle-status-filter", JSON.stringify(selection));
+      setVehicleStatusSelection(selection);
+      setVehicleStatusError("");
+      return true;
+    } catch (cause) {
+      setVehicleStatusError(cause instanceof Error ? cause.message : "De voertuigstatusfilter kon niet worden opgeslagen.");
+      return false;
+    }
+  }
+
+  function showVehiclesForStatus(type: number, status: number | null): void {
+    if (!changeVehicleStatusSelection({ mode: "include", statuses: [status] })) return;
+    setSelectedVehicleTypeId(type);
+    setPage("vehicles");
+  }
 
   useEffect(() => {
     const onError = (event: ErrorEvent) => recordAppIssue("Runtime", event.message);
@@ -724,6 +754,8 @@ function App() {
 
         <section className="content">
           {error && <div className="notice notice-error" role="alert">{error}</div>}
+          {vehicleStatusError && (page === "vehicles" || page === "vehicleUsage") &&
+            <div className="notice notice-error" role="alert">{vehicleStatusError}</div>}
           {usageError && <div className="notice notice-error" role="alert">{usageError}</div>}
           {page === "about" && <AboutPage appInfo={appInfo} />}
           {refreshSettingError && <div className="notice notice-error" role="alert">{refreshSettingError}</div>}
@@ -909,8 +941,9 @@ function App() {
             onShowDetails={setSelectedEquipmentType} onBack={() => setSelectedEquipmentType(null)} />}
           {page === "vehicles" && data && <VehiclesSection result={data.vehicles} buildingsResult={data.buildings}
             selectedType={selectedVehicleTypeId} gameVersion={gameVersion} onShowDetails={setSelectedVehicleTypeId}
+            selection={vehicleStatusSelection} onSelectionChange={changeVehicleStatusSelection}
             onBack={() => setSelectedVehicleTypeId(null)} />}
-          {page === "vehicleUsage" && data && <VehicleUsagePage result={data.vehicles} />}
+          {page === "vehicleUsage" && data && <VehicleUsagePage result={data.vehicles} onSelectStatus={showVehiclesForStatus} />}
           {page === "buildings" && data && <BuildingsPage result={data.buildings} />}
           {page === "allianceBuildings" && data && <BuildingsPage result={data.allianceBuildings} alliance />}
           {page === "progressdata" && data && <ProgressPage data={data} />}

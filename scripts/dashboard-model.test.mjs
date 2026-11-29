@@ -3,6 +3,9 @@ import test from "node:test";
 import {
   parseVehicles, parseVehicleUsage, parseBuildings, vehicleOverview, vehicleUsage, buildingOverview, capacityOverview,
 } from "../src/renderer/src/dashboard-model.ts";
+import vehicleCatalog from "../src/renderer/src/data/vehicles.json" with { type: "json" };
+import groupCatalog from "../src/renderer/src/data/vehicle-groups.json" with { type: "json" };
+import valueCatalog from "../src/renderer/src/data/vehicle-values.json" with { type: "json" };
 
 const building = (building_type, fields = {}) => ({ building_type, extensions: [], ...fields });
 const extension = (caption, fields = {}) => ({ caption, available: true, enabled: true, ...fields });
@@ -26,6 +29,41 @@ test("all types are counted without the old 200-record limit, including unknown 
   assert.equal(overview.total, 251);
   assert.equal(overview.categories[0].total, 250);
   assert.equal(overview.unknown[0].count, 1);
+});
+
+test("vehicle categories follow the catalog, including new services and Rijkswaterstaat aliases", () => {
+  const overview = vehicleOverview(parseVehicles([
+    { vehicle_type: 81 }, { vehicle_type: 104 }, { vehicle_type: 110 }, { vehicle_type: 144 },
+  ]));
+  assert.equal(overview.categories.find((category) => category.category === "Rijkswaterstaat").total, 2);
+  assert.equal(overview.categories.filter((category) => category.name === "Rijkswaterstaat").length, 1);
+  assert.equal(overview.categories.find((category) => category.category === "Militair").types[0].id, 110);
+  assert.equal(overview.categories.find((category) => category.category === "Incidentenbestrijding").types[0].id, 144);
+
+  vehicleCatalog.push(
+    { id: 99991, name: "Testvoertuig", description: "Test", categories: ["Nieuwe hulpdienst"] },
+    { id: 99992, name: "Zonder categorie", description: "Test", categories: [] },
+  );
+  groupCatalog.push({ name: "Testgroep", vehicles: [99991, 1], categories: ["Nieuwe hulpdienst"] });
+  valueCatalog.push({ name: "Testwaarde", vehicles: [{ id: 99991, amount: 3 }], categories: ["Nieuwe hulpdienst"] });
+  try {
+    const updated = vehicleOverview(parseVehicles([
+      { vehicle_type: 99991 }, { vehicle_type: 99992 }, { vehicle_type: 1 },
+    ]));
+    const category = updated.categories.find((item) => item.category === "Nieuwe hulpdienst");
+    assert.equal(category.name, "Nieuwe hulpdienst");
+    assert.equal(category.tone, "");
+    assert.equal(category.types[0].id, 99991);
+    assert.equal(category.groups[0].count, 2);
+    assert.equal(category.values[0].count, 3);
+    assert.equal(updated.categories.find((item) => item.category === "Overige").types[0].id, 99992);
+    assert.deepEqual(vehicleUsage(parseVehicleUsage([{ vehicle_type: 99991, fms_show: 4 }]))[0].categories,
+      ["Nieuwe hulpdienst"]);
+  } finally {
+    vehicleCatalog.splice(-2);
+    groupCatalog.pop();
+    valueCatalog.pop();
+  }
 });
 
 test("vehicle usage aggregates visible statuses per type, including missing and unfamiliar statuses", () => {

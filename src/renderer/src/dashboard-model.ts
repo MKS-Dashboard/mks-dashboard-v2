@@ -121,7 +121,7 @@ export function vehicleUsage(vehicles: (Vehicle & { status: number | null })[]) 
     let type = types.get(vehicle.type);
     if (!type) {
       const info = catalog.vehicles.find((item) => item.id === vehicle.type);
-      const categories = [...new Set(info?.categories.map((category) => category === "RWS" ? "Rijkswaterstaat" : category) ?? [])];
+      const categories = [...new Set(info?.categories.map(vehicleCategoryKey) ?? [])];
       type = { name: info?.name ?? `Onbekend voertuigtype ${vehicle.type}`,
         categories: categories.length ? categories : ["Overige"], total: 0, statuses: new Map() };
       types.set(vehicle.type, type);
@@ -179,27 +179,54 @@ export function parseBuildings(value: unknown): Building[] {
 const alphabetical = <T extends { name: string }>(rows: T[]): T[] =>
   rows.sort((a, b) => a.name.localeCompare(b.name, "nl"));
 
-export const vehicleCategories = [
-  { name: "Brandweer", category: "Brandweer", tone: "fire" },
-  { name: "Ambulance", category: "Ambulance", tone: "medical" },
-  { name: "Politie", category: "Politie", tone: "police" },
-  { name: "Kustwacht / Waterredding", category: "Kustwacht", tone: "rescue" },
-  { name: "Rijkswaterstaat", category: "RWS", tone: "medical" },
-];
+const vehicleCategoryPresentation = new Map<string, { name: string; tone: string }>([
+  ["Brandweer", { name: "Brandweer", tone: "fire" }],
+  ["Ambulance", { name: "Ambulance", tone: "medical" }],
+  ["Politie", { name: "Politie", tone: "police" }],
+  ["Kustwacht", { name: "Kustwacht / Waterredding", tone: "rescue" }],
+  ["Rijkswaterstaat", { name: "Rijkswaterstaat", tone: "medical" }],
+]);
+
+function vehicleCategoryKey(category: string): string {
+  return category === "RWS" ? "Rijkswaterstaat" : category;
+}
+
+export function vehicleCategoryInfo(category: string): { name: string; tone: string } {
+  const key = vehicleCategoryKey(category);
+  return vehicleCategoryPresentation.get(key) ?? { name: key, tone: "" };
+}
 
 export function vehicleOverview(vehicles: Vehicle[]) {
   const counts = new Map<number, number>();
   for (const vehicle of vehicles) counts.set(vehicle.type, (counts.get(vehicle.type) ?? 0) + 1);
-  const types = alphabetical(catalog.vehicles.map((type) => ({ ...type, count: counts.get(type.id) ?? 0 })));
+  const types = alphabetical(catalog.vehicles.map((type) => ({
+    ...type,
+    categories: [...new Set(type.categories.length ? type.categories.map(vehicleCategoryKey) : ["Overige"])],
+    count: counts.get(type.id) ?? 0,
+  })));
+  const categoryNames = [...new Set([
+    ...types.flatMap((type) => type.categories),
+    ...catalog.groups.flatMap((group) => group.categories.map(vehicleCategoryKey)),
+    ...catalog.values.flatMap((value) => value.categories.map(vehicleCategoryKey)),
+  ])];
+  const preferredOrder = [...vehicleCategoryPresentation.keys()];
+  categoryNames.sort((a, b) => {
+    const aIndex = preferredOrder.indexOf(a);
+    const bIndex = preferredOrder.indexOf(b);
+    if (aIndex !== -1 || bIndex !== -1) return (aIndex === -1 ? preferredOrder.length : aIndex) -
+      (bIndex === -1 ? preferredOrder.length : bIndex);
+    return a.localeCompare(b, "nl");
+  });
   const unknown = [...counts].filter(([id]) => !catalog.vehicles.some((type) => type.id === id));
   return {
     total: vehicles.length,
-    categories: vehicleCategories.map((category) => ({
-      ...category,
-      total: types.filter((type) => type.categories.includes(category.category)).reduce((sum, type) => sum + type.count, 0),
-      types: types.filter((type) => type.count > 0 && type.categories.includes(category.category)),
+    categories: categoryNames.map((category) => ({
+      category,
+      ...vehicleCategoryInfo(category),
+      total: types.filter((type) => type.categories.includes(category)).reduce((sum, type) => sum + type.count, 0),
+      types: types.filter((type) => type.count > 0 && type.categories.includes(category)),
       groups: alphabetical(catalog.groups
-        .filter((group) => group.categories.includes(category.category) && group.vehicles.length > 1)
+        .filter((group) => group.categories.some((item) => vehicleCategoryKey(item) === category) && group.vehicles.length > 1)
         .map((group) => ({
           name: group.name,
           count: group.vehicles.reduce((sum, id) => sum + (counts.get(id) ?? 0), 0),
@@ -207,7 +234,7 @@ export function vehicleOverview(vehicles: Vehicle[]) {
             catalog.vehicles.find((type) => type.id === id)?.name ?? `Type ${id}`).join(", "),
         })).filter((group) => group.count > 0)),
       values: catalog.values
-        .filter((value) => value.categories.includes(category.category))
+        .filter((value) => value.categories.some((item) => vehicleCategoryKey(item) === category))
         .map((value) => ({
           name: value.name,
           count: value.vehicles.reduce((sum, type) => sum + (counts.get(type.id) ?? 0) * type.amount, 0),

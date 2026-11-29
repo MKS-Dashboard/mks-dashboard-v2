@@ -1331,6 +1331,15 @@ input:focus-visible {
 
 .vehicle-usage-segment {
   height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+}
+
+.vehicle-usage-segment:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
 }
 
 .vehicle-usage-legend {
@@ -1340,10 +1349,15 @@ input:focus-visible {
   font-size: 13px;
 }
 
-.vehicle-usage-legend > span {
+.vehicle-usage-legend > button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
 }
 
 .vehicle-usage-swatch {
@@ -1422,7 +1436,30 @@ input:focus-visible {
 }
 
 .vehicle-usage-circle {
+  position: relative;
   margin: 14px auto;
+}
+
+.vehicle-usage-circle svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.vehicle-usage-circle circle {
+  cursor: pointer;
+  pointer-events: visibleStroke;
+}
+
+.vehicle-usage-circle circle:focus-visible {
+  outline: 2px solid #253b5b;
+}
+
+.vehicle-usage-circle > span {
+  position: relative;
+  pointer-events: none;
 }
 
 .vehicle-usage-compact .vehicle-usage-legend {
