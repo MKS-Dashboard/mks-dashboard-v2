@@ -1,12 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { recordAppIssue } from "./error-report";
 import { DataTable } from "./AccountPages";
 import { read } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
-  buildingOverview, capacityOverview, parseBuildings, parseVehicles, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
+  buildingOverview, capacityOverview, parseBuildings, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
   type Capacity,
-  type Vehicle,
 } from "./dashboard-model";
 
 const count = (value: number) => value.toLocaleString("nl-NL");
@@ -33,11 +32,81 @@ export function Table({ title, headers, rows, tone = "", empty = "Geen gegevens 
   );
 }
 
-export function VehiclesPage({ result, onShowDetails }: { result: DashboardResourceResult; onShowDetails?: (vehicleTypeId: number) => void }) {
-  const [search, setSearch] = useState("");
-  const parsed = read(result, parseVehicles);
+type StatusFilter = {
+  statuses: (number | null)[];
+  hidden: (number | null)[];
+  onChange: (status: number | null, included: boolean) => void;
+  onReset: () => void;
+};
+type VehicleListProps = {
+  result: DashboardResourceResult;
+  vehicles?: ReturnType<typeof parseVehicleUsage>;
+  statusFilter?: StatusFilter;
+};
+
+function VehicleStatusFilter({ filter }: { filter: StatusFilter }) {
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function closeOutside(event: PointerEvent) {
+      if (menuRef.current && event.target instanceof Node && !menuRef.current.contains(event.target)) {
+        menuRef.current.open = false;
+      }
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, []);
+  return <details className="vehicle-status-filter" ref={menuRef} onKeyDown={(event) => {
+    if (event.key === "Escape") {
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector("summary")?.focus();
+    }
+  }}>
+    <summary className="button button-secondary">Filter op status{filter.hidden.length > 0 ? ` (${count(filter.hidden.length)} uit)` : ""}</summary>
+    <div className="vehicle-status-menu">
+      {filter.statuses.length === 0 ? <p>Geen statussen beschikbaar.</p> : filter.statuses.map((status) =>
+        <label className="progress-setting" key={status ?? "unknown"}><span>{vehicleStatusLabel(status)}</span>
+          <input type="checkbox" className="settings-toggle" checked={!filter.hidden.includes(status)}
+            onChange={(event) => filter.onChange(status, event.target.checked)} /></label>)}
+      {filter.hidden.length > 0 && <button type="button" className="button button-secondary" onClick={() => {
+        filter.onReset();
+        menuRef.current?.querySelector("summary")?.focus();
+      }}>Alles tonen</button>}
+    </div>
+  </details>;
+}
+
+export function VehiclesSection({ result, buildingsResult, selectedType, gameVersion, onShowDetails, onBack }: {
+  result: DashboardResourceResult;
+  buildingsResult: DashboardResourceResult;
+  selectedType: number | null;
+  gameVersion: "brandweer" | "politie";
+  onShowDetails: (id: number) => void;
+  onBack: () => void;
+}) {
+  const [hidden, setHidden] = useState<(number | null)[]>([]);
+  const parsed = read(result, parseVehicleUsage);
   if (!parsed.ok) return <Failure message={parsed.error} />;
-  const overview = vehicleOverview(parsed.value);
+  const statuses = [...new Set(parsed.value.map((vehicle) => vehicle.status))]
+    .sort((a, b) => a === null ? 1 : b === null ? -1 : a - b);
+  const statusFilter: StatusFilter = {
+    statuses, hidden,
+    onChange: (status, included) => setHidden((previous) =>
+      included ? previous.filter((item) => item !== status) : [...previous, status]),
+    onReset: () => setHidden([]),
+  };
+  return selectedType === null
+    ? <VehiclesPage result={result} vehicles={parsed.value} statusFilter={statusFilter} onShowDetails={onShowDetails} />
+    : <VehicleDetailsPage result={result} vehicles={parsed.value} statusFilter={statusFilter}
+        buildingsResult={buildingsResult} vehicleTypeId={selectedType} gameVersion={gameVersion} onBack={onBack} />;
+}
+
+export function VehiclesPage({ result, vehicles, statusFilter, onShowDetails }: VehicleListProps & {
+  onShowDetails?: (vehicleTypeId: number) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const parsed = vehicles ? { ok: true as const, value: vehicles } : read(result, parseVehicleUsage);
+  if (!parsed.ok) return <Failure message={parsed.error} />;
+  const overview = vehicleOverview(parsed.value.filter((vehicle) => !statusFilter?.hidden.includes(vehicle.status)));
   const matches = (name: string, description = "") =>
     `${name} ${description}`.toLocaleLowerCase("nl").includes(search.trim().toLocaleLowerCase("nl"));
   const sections = overview.categories.map((category) => ({
@@ -50,9 +119,12 @@ export function VehiclesPage({ result, onShowDetails }: { result: DashboardResou
   return (
     <div className="report-page">
       <div className="section-heading">
-        <div><h2>Je hebt {count(overview.total)} voertuigen in totaal.</h2><p>Aantallen per hulpdienst, voertuigtype en groep.</p></div>
-        <input className="search-input" type="search" aria-label="Zoeken in voertuigen" placeholder="Zoek type of groep..."
-          value={search} onChange={(event) => setSearch(event.target.value)} />
+        <div><h2>Je hebt {count(overview.total)} voertuigen {statusFilter?.hidden.length ? "met geselecteerde status" : "in totaal"}.</h2><p>Aantallen per hulpdienst, voertuigtype en groep.</p></div>
+        <div className="vehicle-list-controls">
+          <input className="search-input" type="search" aria-label="Zoeken in voertuigen" placeholder="Zoek type of groep..."
+            value={search} onChange={(event) => setSearch(event.target.value)} />
+          {statusFilter && <VehicleStatusFilter filter={statusFilter} />}
+        </div>
       </div>
       {sections.map((category) => <div className="report-category" key={category.category}>
         <Table title={`${category.name} (${count(category.total)})`}
@@ -247,19 +319,18 @@ export function VehicleUsagePage({ result }: { result: DashboardResourceResult }
   </div>;
 }
 
-export function VehicleDetailsPage({ result, buildingsResult, vehicleTypeId, gameVersion = "brandweer", onBack }: { 
-  result: DashboardResourceResult; 
+export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter, buildingsResult, vehicleTypeId, gameVersion = "brandweer", onBack }: VehicleListProps & {
   buildingsResult: DashboardResourceResult;
   vehicleTypeId: number;
   gameVersion?: "brandweer" | "politie";
   onBack?: () => void;
 }) {
-  const parsed = read(result, parseVehicles);
+  const parsed = allVehicles ? { ok: true as const, value: allVehicles } : read(result, parseVehicleUsage);
   const buildingsParsed = read(buildingsResult, parseBuildings);
   
   if (!parsed.ok) return <Failure message={parsed.error} />;
   
-  const vehicles = parsed.value.filter((v) => v.type === vehicleTypeId);
+  const vehicles = parsed.value.filter((v) => v.type === vehicleTypeId && !statusFilter?.hidden.includes(v.status));
   const vehicleInfo = getVehicleTypeInfo(vehicleTypeId);
   
   const buildingMap = new Map<number, string>();
@@ -282,9 +353,12 @@ export function VehicleDetailsPage({ result, buildingsResult, vehicleTypeId, gam
       <div className="section-heading">
         <div>
           <h2>{vehicleInfo?.name || `Voertuigen van type ${vehicleTypeId}`}</h2>
-          <p>Je hebt {count(vehicles.length)} voertuigen van dit type.</p>
+          <p>Je hebt {count(vehicles.length)} voertuigen van dit type{statusFilter?.hidden.length ? " met geselecteerde status" : ""}.</p>
         </div>
-        {onBack && <button className="back-button" onClick={onBack}>Terug naar overzicht</button>}
+        <div className="vehicle-list-controls">
+          {statusFilter && <VehicleStatusFilter filter={statusFilter} />}
+          {onBack && <button className="back-button" onClick={onBack}>Terug naar overzicht</button>}
+        </div>
       </div>
       {!buildingsParsed.ok && <Failure message={`Gebouwlocaties konden niet worden geladen: ${buildingsParsed.error}`} />}
       <DataTable title="Voertuigen"

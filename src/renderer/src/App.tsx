@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { BuildingsPage, ProgressPage, VehiclesPage, VehicleDetailsPage, VehicleUsagePage } from "./DashboardPages";
+import { BuildingsPage, ProgressPage, VehiclesSection, VehicleUsagePage } from "./DashboardPages";
 import { accountUsername, dashboardSessionStatus, read } from "./page-data";
 import { schoolingRecords } from "./schoolings";
 import { defaultRefreshMinutes, parseRefreshMinutes, refreshCountdown, refreshDue } from "./refresh-interval";
@@ -907,8 +907,9 @@ function App() {
           {page === "equipments" && data && <EquipmentsPage result={data.equipments}
             buildingsResult={data.buildings} vehiclesResult={data.vehicles} selectedType={selectedEquipmentType}
             onShowDetails={setSelectedEquipmentType} onBack={() => setSelectedEquipmentType(null)} />}
-          {page === "vehicles" && data && selectedVehicleTypeId === null && <VehiclesPage result={data.vehicles} onShowDetails={(id) => setSelectedVehicleTypeId(id)} />}
-          {page === "vehicles" && data && selectedVehicleTypeId !== null && <VehicleDetailsPage result={data.vehicles} buildingsResult={data.buildings} vehicleTypeId={selectedVehicleTypeId} gameVersion={gameVersion} onBack={() => setSelectedVehicleTypeId(null)} />}
+          {page === "vehicles" && data && <VehiclesSection result={data.vehicles} buildingsResult={data.buildings}
+            selectedType={selectedVehicleTypeId} gameVersion={gameVersion} onShowDetails={setSelectedVehicleTypeId}
+            onBack={() => setSelectedVehicleTypeId(null)} />}
           {page === "vehicleUsage" && data && <VehicleUsagePage result={data.vehicles} />}
           {page === "buildings" && data && <BuildingsPage result={data.buildings} />}
           {page === "allianceBuildings" && data && <BuildingsPage result={data.allianceBuildings} alliance />}

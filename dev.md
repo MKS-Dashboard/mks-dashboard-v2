@@ -57,6 +57,8 @@ Equipment wordt als accountgegevens opgehaald via `/api/equipments`, met dezelfd
 
 Voertuiggebruik toont per voertuigtype de verdeling van de zichtbare statuscodes (`fms_show`) uit `/api/vehicles`. Bekende codes worden als statusnamen weergegeven; onbekende codes en ontbrekende statussen worden apart meegeteld. Het overzicht gebruikt de laatst opgehaalde voertuiggegevens en ververst samen met de rest van het dashboard. De instellingen en de keuze tussen balken en cirkeldiagrammen worden lokaal onthouden. Verborgen statussen worden niet in de verdeling opgenomen; het weergegeven aantal laat dan ook het oorspronkelijke totaal zien.
 
+Het voertuigenoverzicht en de voertuigdetails delen een statusfilter op basis van `fms_show`. De selectie blijft behouden bij het wisselen tussen overzicht en details en wordt gereset wanneer de voertuigenpagina wordt verlaten.
+
 Gameverzoeken worden in het Electron-main-proces lokaal uitgevoerd en zijn alleen-lezen. De app gebruikt geen MKS-proxy.
 
 - De account-endpoints staan in [src/shared/contracts.ts](src/shared/contracts.ts); verzoeken worden uitgevoerd in [src/main/index.ts](src/main/index.ts).

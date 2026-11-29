@@ -79,6 +79,57 @@ test("vehicle usage shows visible status counts, bar proportions, unknowns and e
   assert.equal(navigation.pageAllowed("vehicleUsage", true, "stable", false, false), true);
 });
 
+test("vehicle status filters apply to the overview and remain selected in vehicle details", async () => {
+  const react = require("react");
+  let state = [];
+  let cursor = 0;
+  const mockReact = {
+    ...react,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
+    },
+  };
+  const pages = await loadModule("src/renderer/src/DashboardPages.tsx", { react: mockReact });
+  let selectedType = null;
+  const props = {
+    result: { ok: true, data: [
+      { id: 1, caption: "Wagen een", vehicle_type: 1, fms_show: 2 },
+      { id: 2, caption: "Wagen twee", vehicle_type: 1, fms_show: 4 },
+      { id: 3, caption: "Wagen drie", vehicle_type: 1 },
+      { id: 4, caption: "Andere type", vehicle_type: 2, fms_show: 4 },
+    ] },
+    buildingsResult: { ok: true, data: [] }, gameVersion: "brandweer", onShowDetails() {}, onBack() {},
+  };
+  const page = () => {
+    cursor = 0;
+    return pages.VehiclesSection({ ...props, selectedType });
+  };
+  const html = () => renderToStaticMarkup(page());
+  let child = page();
+  assert.match(html(), /Je hebt 4 voertuigen in totaal/);
+  child.props.statusFilter.onChange(4, false);
+  let markup = html();
+  assert.match(markup, /Je hebt 2 voertuigen met geselecteerde status/);
+  assert.doesNotMatch(markup, /Details van AL/);
+  selectedType = 1;
+  child = page();
+  assert.deepEqual(child.props.statusFilter.hidden, [4]);
+  markup = html();
+  assert.match(markup, /2 voertuigen van dit type met geselecteerde status/);
+  assert.match(markup, /Wagen een/);
+  assert.match(markup, /Wagen drie/);
+  assert.doesNotMatch(markup, /Wagen twee/);
+  child.props.statusFilter.onChange(null, false);
+  assert.doesNotMatch(html(), /Wagen drie/);
+  child = page();
+  child.props.statusFilter.onReset();
+  assert.match(html(), /Wagen twee/);
+  selectedType = null;
+  assert.match(html(), /Je hebt 4 voertuigen in totaal/);
+});
+
 test("vehicle usage settings filter both chart views and survive reload", async () => {
   const react = require("react");
   let state = [];
