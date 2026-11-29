@@ -1246,5 +1246,29 @@
     "categories": [
       "Brandweer"
     ]
+  },
+  {
+    "id": 157,
+    "name": "DB-BRB",
+    "description": "Dienstbus Blusrobot",
+    "categories": [
+      "Brandweer"
+    ]
+  },
+  {
+    "id": 158,
+    "name": "Blusboot",
+    "description": "Blusboot",
+    "categories": [
+      "Brandweer"
+    ]
+  },
+  {
+    "id": 159,
+    "name": "BMH-BRB",
+    "description": "Bijzonder materieel haakarmbak met blusrobot",
+    "categories": [
+      "Brandweer"
+    ]
   }
 ]

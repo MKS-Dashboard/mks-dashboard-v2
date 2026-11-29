@@ -68,5 +68,12 @@
         "categories": [
             "Brandweer"
         ]
+    },
+    {
+        "id": "fire_extinguisher_robot_equipment",
+        "name": "RC-BU-BRB",
+        "categories": [
+            "Brandweer"
+        ]
     }
 ]

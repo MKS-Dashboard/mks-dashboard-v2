@@ -283,5 +283,16 @@
     "countExtensions": false,
     "extensionBuildings": [ ],
     "extensionNames": [ ]
+  },
+  {
+    "id": 28,
+    "name": "Ligplaats Blusboot",
+    "smallId": null,
+    "countBuilding": true,
+    "countLevels": false,
+    "countExtensions": false,
+    "extensionBuildings": [ ],
+    "extensionNames": [ ]
   }
+
 ]
