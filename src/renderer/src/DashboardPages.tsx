@@ -1,24 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { recordAppIssue } from "./error-report";
 import { DataTable } from "./AccountPages";
+import { read } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
-  buildingOverview, capacityOverview, parseBuildings, parseVehicles, vehicleOverview, getVehicleTypeInfo,
+  buildingOverview, capacityOverview, parseBuildings, parseVehicles, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
   type Capacity,
   type Vehicle,
 } from "./dashboard-model";
 
 const count = (value: number) => value.toLocaleString("nl-NL");
-
-export function read<T>(result: DashboardResourceResult, parse: (data: unknown) => T):
-  { ok: true; value: T } | { ok: false; error: string } {
-  if (!result.ok) return result;
-  try {
-    return { ok: true, value: parse(result.data) };
-  } catch (cause) {
-    return { ok: false, error: cause instanceof Error ? cause.message : "De gegevens konden niet worden verwerkt." };
-  }
-}
 
 export function Failure({ message }: { message: string }) {
   useEffect(() => { recordAppIssue("Dashboardpagina", message); }, [message]);
@@ -80,6 +71,180 @@ export function VehiclesPage({ result, onShowDetails }: { result: DashboardResou
       {sections.length === 0 && unknown.length === 0 && <div className="empty-state">Geen voertuigen gevonden.</div>}
     </div>
   );
+}
+
+type VehicleUsageSettings = {
+  compact: boolean;
+  hiddenTypes: number[];
+  hiddenStatuses: (number | null)[];
+  hiddenCategories: string[];
+};
+
+const defaultVehicleUsageSettings: VehicleUsageSettings = {
+  compact: false, hiddenTypes: [], hiddenStatuses: [], hiddenCategories: [],
+};
+const vehicleStatusColors = ["#6b7280", "#2e9c67", "#2673b8", "#e09819", "#d72d35",
+  "#8a55aa", "#57657a", "#b65178", "#008d90", "#99621f"];
+const vehicleStatusColor = (status: number | null) =>
+  status === null ? "#9aa5b1" : vehicleStatusColors[status % vehicleStatusColors.length];
+const vehicleStatusNames: Record<number, string> = {
+  1: "Uitgerukt",
+  2: "Ter Plaatse",
+  3: "Vervoer",
+  4: "Beschikbaar",
+  5: "Op Post",
+  6: "Niet beschikbaar",
+  7: "Spraakaanvraag",
+  9: "Wachtend op transport",
+};
+const vehicleStatusLabel = (status: number | null) =>
+  status === null ? "Status onbekend" : vehicleStatusNames[status] ?? `Status ${status}`;
+
+function SettingsButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return <button type="button" className="settings-button" title="Instellingen" onClick={onClick} aria-label={label}>
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 1 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+    </svg>
+  </button>;
+}
+
+function VehicleUsageSettingsModal({ settings, types, onChange, error, onClose }: {
+  settings: VehicleUsageSettings;
+  types: ReturnType<typeof vehicleUsage>;
+  onChange: (settings: VehicleUsageSettings) => void;
+  error: string;
+  onClose: () => void;
+}) {
+  const [typeSearch, setTypeSearch] = useState("");
+  const categories = [...new Set(types.flatMap((type) => type.categories))].sort((a, b) => a.localeCompare(b, "nl"));
+  const statuses = [...new Set(types.flatMap((type) => type.statuses.map((item) => item.status)))]
+    .sort((a, b) => a === null ? 1 : b === null ? -1 : a - b);
+  const toggle = <T,>(hidden: T[], value: T, shown: boolean): T[] =>
+    shown ? hidden.filter((item) => item !== value) : [...hidden, value];
+  return <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="vehicle-usage-settings-title"
+      onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+      <div className="modal-header">
+        <h2 id="vehicle-usage-settings-title">Instellingen voertuiggebruik</h2>
+        <button type="button" className="modal-close" onClick={onClose} aria-label="Sluiten" autoFocus>×</button>
+      </div>
+      <div className="modal-body">
+        <p>Kies welke hulpdiensten, statussen en voertuigtypen worden weergegeven.</p>
+        {error && <Failure message={error} />}
+        <details className="vehicle-settings-group" open><summary>Hulpdiensten</summary>
+          {categories.map((category) => <label className="progress-setting" key={category}><span>{category}</span>
+            <input type="checkbox" className="settings-toggle" checked={!settings.hiddenCategories.includes(category)}
+              onChange={(event) => onChange({ ...settings, hiddenCategories: toggle(settings.hiddenCategories, category, event.target.checked) })} /></label>)}
+        </details>
+        <details className="vehicle-settings-group"><summary>Statussen</summary>
+          {statuses.map((status) => <label className="progress-setting" key={status ?? "unknown"}><span>{vehicleStatusLabel(status)}</span>
+            <input type="checkbox" className="settings-toggle" checked={!settings.hiddenStatuses.includes(status)}
+              onChange={(event) => onChange({ ...settings, hiddenStatuses: toggle(settings.hiddenStatuses, status, event.target.checked) })} /></label>)}
+        </details>
+        <details className="vehicle-settings-group"><summary>Voertuigtypen</summary>
+          <input className="search-input vehicle-settings-search" type="search" aria-label="Zoeken in voertuigtypen"
+            placeholder="Zoek voertuigtype..." value={typeSearch} onChange={(event) => setTypeSearch(event.target.value)} />
+          {types.filter((type) => type.name.toLocaleLowerCase("nl").includes(typeSearch.trim().toLocaleLowerCase("nl"))).map((type) =>
+            <label className="progress-setting" key={type.id}><span>{type.name}</span>
+              <input type="checkbox" className="settings-toggle" checked={!settings.hiddenTypes.includes(type.id)}
+                onChange={(event) => onChange({ ...settings, hiddenTypes: toggle(settings.hiddenTypes, type.id, event.target.checked) })} /></label>)}
+        </details>
+      </div>
+      <div className="modal-footer"><button type="button" onClick={onClose} className="button-primary">Sluiten</button></div>
+    </div>
+  </div>;
+}
+
+export function VehicleUsagePage({ result }: { result: DashboardResourceResult }) {
+  const [search, setSearch] = useState("");
+  const [settings, setSettings] = useState<VehicleUsageSettings>(defaultVehicleUsageSettings);
+  const [settingsError, setSettingsError] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("mks-vehicle-usage-settings");
+      if (saved === null) return;
+      const value: unknown = JSON.parse(saved);
+      if (typeof value !== "object" || value === null ||
+          !("compact" in value) || typeof value.compact !== "boolean" ||
+          !("hiddenTypes" in value) || !Array.isArray(value.hiddenTypes) ||
+          !value.hiddenTypes.every((id: unknown) => typeof id === "number" && Number.isSafeInteger(id) && id >= 0) ||
+          !("hiddenStatuses" in value) || !Array.isArray(value.hiddenStatuses) ||
+          !value.hiddenStatuses.every((status: unknown) => status === null || typeof status === "number" && Number.isSafeInteger(status) && status >= 0) ||
+          !("hiddenCategories" in value) || !Array.isArray(value.hiddenCategories) ||
+          !value.hiddenCategories.every((category: unknown) => typeof category === "string" && category.length > 0)) {
+        throw new Error("De opgeslagen instellingen voor voertuiggebruik zijn ongeldig.");
+      }
+      setSettings({ compact: value.compact, hiddenTypes: value.hiddenTypes,
+        hiddenStatuses: value.hiddenStatuses, hiddenCategories: value.hiddenCategories });
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : "De instellingen voor voertuiggebruik konden niet worden geladen.");
+    }
+  }, []);
+  function changeSettings(updated: VehicleUsageSettings) {
+    try {
+      localStorage.setItem("mks-vehicle-usage-settings", JSON.stringify(updated));
+      setSettings(updated);
+      setSettingsError("");
+    } catch (cause) {
+      setSettingsError(cause instanceof Error ? cause.message : "De instellingen voor voertuiggebruik konden niet worden opgeslagen.");
+    }
+  }
+  const parsed = read(result, parseVehicleUsage);
+  if (!parsed.ok) return <Failure message={parsed.error} />;
+  const allTypes = vehicleUsage(parsed.value);
+  const types = allTypes.filter((type) => !settings.hiddenTypes.includes(type.id) &&
+    type.categories.some((category) => !settings.hiddenCategories.includes(category)) &&
+    type.name.toLocaleLowerCase("nl").includes(search.trim().toLocaleLowerCase("nl")))
+    .map((type) => {
+      const statuses = type.statuses.filter((item) => !settings.hiddenStatuses.includes(item.status));
+      return { ...type, statuses, visibleTotal: statuses.reduce((sum, item) => sum + item.count, 0) };
+    }).filter((type) => type.visibleTotal > 0);
+  return <div className="report-page">
+    <div className="section-heading vehicle-usage-heading">
+      <div><h2>Voertuiggebruik</h2><p>Verdeling van voertuigen per type en zichtbare status.</p></div>
+      <div className="progress-controls vehicle-usage-controls">
+        <input className="search-input" type="search" aria-label="Zoeken in voertuiggebruik" placeholder="Zoek voertuigtype..."
+          value={search} onChange={(event) => setSearch(event.target.value)} />
+        <div className="progress-controls vehicle-usage-view-controls">
+          <div className="progress-view-toggle" role="group" aria-label="Voertuiggebruik weergave">
+            <button type="button" aria-pressed={!settings.compact} onClick={() => changeSettings({ ...settings, compact: false })}>Normaal</button>
+            <button type="button" aria-pressed={settings.compact} onClick={() => changeSettings({ ...settings, compact: true })}>Compact</button>
+          </div>
+          <SettingsButton label="Instellingen voor voertuiggebruik" onClick={() => setShowSettings(true)} />
+        </div>
+      </div>
+    </div>
+    {showSettings
+      ? <VehicleUsageSettingsModal settings={settings} types={allTypes} onChange={changeSettings} error={settingsError} onClose={() => setShowSettings(false)} />
+      : settingsError && <Failure message={settingsError} />}
+    {types.length === 0 ? <div className="empty-state">{parsed.value.length === 0 ? "Geen voertuigen in bezit." : "Geen voertuigtypen gevonden voor de huidige selectie."}</div> :
+      <div className={settings.compact ? "compact-capacity-grid" : "vehicle-usage-list"}>{types.map((type) => {
+        const description = `${type.name}: ${type.statuses.map((item) => `${vehicleStatusLabel(item.status)}: ${count(item.count)}`).join(", ")}`;
+        let offset = 0;
+        const gradient = type.statuses.map((item) => {
+          const start = offset;
+          offset += item.count / type.visibleTotal * 100;
+          return `${vehicleStatusColor(item.status)} ${start}% ${offset}%`;
+        }).join(", ");
+        return <section className={`data-panel ${settings.compact ? "compact-capacity-panel vehicle-usage-compact" : "capacity-panel"}`} key={type.id}>
+        <div className="capacity-label"><strong>{type.name}</strong><span>{count(type.visibleTotal)}
+          {type.visibleTotal !== type.total && ` van ${count(type.total)}`} {type.total === 1 ? "voertuig" : "voertuigen"}</span></div>
+        {settings.compact
+          ? <div className="capacity-circle vehicle-usage-circle" role="img" aria-label={description}
+              style={{ background: `conic-gradient(${gradient})` }}><span>{count(type.visibleTotal)}</span></div>
+          : <div className="vehicle-usage-track" role="img" aria-label={description}>
+              {type.statuses.map((item) => <div key={item.status ?? "unknown"} className="vehicle-usage-segment"
+                style={{ width: `${item.count / type.visibleTotal * 100}%`, backgroundColor: vehicleStatusColor(item.status) }} />)}
+            </div>}
+        <div className="vehicle-usage-legend">
+          {type.statuses.map((item) => <span key={item.status ?? "unknown"}>
+            <span className="vehicle-usage-swatch" aria-hidden="true" style={{ backgroundColor: vehicleStatusColor(item.status) }} />
+            {vehicleStatusLabel(item.status)}: {count(item.count)}
+          </span>)}
+        </div>
+      </section>; })}</div>}
+  </div>;
 }
 
 export function VehicleDetailsPage({ result, buildingsResult, vehicleTypeId, gameVersion = "brandweer", onBack }: { 
@@ -161,24 +326,73 @@ export function BuildingsPage({ result, alliance = false }: { result: DashboardR
   </div>;
 }
 
-function CapacityBar({ label, capacity }: { label: string; capacity: Capacity }) {
-  const percentage = capacity.total === 0 ? 0 : capacity.used / capacity.total * 100;
-  const free = Math.max(0, capacity.total - capacity.used);
-  return <div className="capacity-row">
-    <div className="capacity-label"><strong>{label}</strong>
-      <span>{capacity.total === 0 ? "Geen capaciteit" : `${percentage.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}% in gebruik`}</span></div>
-    <div className={`capacity-track ${capacity.total === 0 ? "capacity-empty" : ""}`} role="meter" aria-label={`${label}: ${count(capacity.used)} in gebruik van ${count(capacity.total)}`}
-      aria-valuemin={0} aria-valuemax={Math.max(1, capacity.total)} aria-valuenow={Math.min(capacity.used, Math.max(1, capacity.total))}>
-      <div className="capacity-used" style={{ width: `${Math.min(100, percentage)}%` }} />
+type ProgressIncludes = {
+  beds: boolean;
+  cells: boolean;
+  ownSchools: boolean;
+  teamSchools: boolean;
+  hideEmpty: boolean;
+};
+
+const defaultProgressIncludes: ProgressIncludes = {
+  beds: true, cells: true, ownSchools: true, teamSchools: true, hideEmpty: false,
+};
+
+function ProgressSettingsModal({ includes, onChange, error, onClose }: {
+  includes: ProgressIncludes;
+  onChange: (key: keyof ProgressIncludes, value: boolean) => void;
+  error: string;
+  onClose: () => void;
+}) {
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="progress-settings-title" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h2 id="progress-settings-title">Instellingen Progressdata</h2>
+          <button className="modal-close" onClick={onClose} aria-label="Sluiten">×</button>
+        </div>
+        <div className="modal-body">
+          <p>Kies welke diagrammen worden weergegeven.</p>
+          {error && <Failure message={error} />}
+          <div className="settings-section">
+            <label className="progress-setting"><span>Lege diagrammen verbergen</span>
+              <input className="settings-toggle" type="checkbox" checked={includes.hideEmpty}
+                onChange={(event) => onChange("hideEmpty", event.target.checked)} /></label>
+            <p className="setting-description">Verbergt diagrammen zonder capaciteit en bezetting.</p>
+          </div>
+          <div className="settings-section">
+            <h3>Resourcegebruik</h3>
+            <label className="progress-setting"><span>Ziekenhuisbedden</span>
+              <input className="settings-toggle" type="checkbox" checked={includes.beds}
+                onChange={(event) => onChange("beds", event.target.checked)} /></label>
+            <label className="progress-setting"><span>Cellen</span>
+              <input className="settings-toggle" type="checkbox" checked={includes.cells}
+                onChange={(event) => onChange("cells", event.target.checked)} /></label>
+          </div>
+          <div className="settings-section">
+            <h3>Scholen</h3>
+            <label className="progress-setting"><span>Eigen</span>
+              <input className="settings-toggle" type="checkbox" checked={includes.ownSchools}
+                onChange={(event) => onChange("ownSchools", event.target.checked)} /></label>
+            <label className="progress-setting"><span>Team</span>
+              <input className="settings-toggle" type="checkbox" checked={includes.teamSchools}
+                onChange={(event) => onChange("teamSchools", event.target.checked)} /></label>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button onClick={onClose} className="button-primary">Sluiten</button>
+        </div>
+      </div>
     </div>
-    <div className="capacity-legend"><span>In gebruik: {count(capacity.used)}</span><span>Vrij: {count(free)} / Totaal: {count(capacity.total)}</span></div>
-    {capacity.used > capacity.total && <Failure message="De API meldt meer bezetting dan berekende capaciteit." />}
-  </div>;
+  );
 }
 
 export function ProgressPage({ data }: { data: DashboardData }) {
   const [compact, setCompact] = useState(false);
   const [viewError, setViewError] = useState("");
+  const [showSettings, setShowSettings] = useState(false);
+  const [includes, setIncludes] = useState<ProgressIncludes>(defaultProgressIncludes);
+  const [includesError, setIncludesError] = useState("");
   useEffect(() => {
     try {
       const saved = localStorage.getItem("mks-progress-view");
@@ -190,6 +404,39 @@ export function ProgressPage({ data }: { data: DashboardData }) {
       setViewError(cause instanceof Error ? cause.message : "De Progressdata-weergave kon niet worden geladen.");
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("mks-progress-includes");
+      if (saved === null) return;
+      const value: unknown = JSON.parse(saved);
+      if (typeof value !== "object" || value === null ||
+          !("beds" in value) || typeof value.beds !== "boolean" ||
+          !("cells" in value) || typeof value.cells !== "boolean" ||
+          !("ownSchools" in value) || typeof value.ownSchools !== "boolean" ||
+          !("teamSchools" in value) || typeof value.teamSchools !== "boolean" ||
+          ("hideEmpty" in value && typeof value.hideEmpty !== "boolean")) {
+        throw new Error("De opgeslagen diagraminstellingen zijn ongeldig.");
+      }
+      setIncludes({
+        beds: value.beds, cells: value.cells, ownSchools: value.ownSchools, teamSchools: value.teamSchools,
+        hideEmpty: "hideEmpty" in value && typeof value.hideEmpty === "boolean" ? value.hideEmpty : false,
+      });
+    } catch (cause) {
+      setIncludesError(cause instanceof Error ? cause.message : "De diagraminstellingen konden niet worden geladen.");
+    }
+  }, []);
+
+  function changeIncludes(key: keyof ProgressIncludes, value: boolean): void {
+    const updated = { ...includes, [key]: value };
+    try {
+      localStorage.setItem("mks-progress-includes", JSON.stringify(updated));
+      setIncludes(updated);
+      setIncludesError("");
+    } catch (cause) {
+      setIncludesError(cause instanceof Error ? cause.message : "De diagraminstellingen konden niet worden opgeslagen.");
+    }
+  }
 
   function changeView(value: boolean): void {
     try {
@@ -204,24 +451,38 @@ export function ProgressPage({ data }: { data: DashboardData }) {
   const alliance = read(data.allianceBuildings, parseBuildings);
   const ownCapacity = own.ok ? capacityOverview(own.value) : null;
   const teamCapacity = alliance.ok ? capacityOverview(alliance.value, true) : null;
+  const visible = (capacity: Capacity | undefined) =>
+    capacity && (!includes.hideEmpty || capacity.total !== 0 || capacity.used !== 0) ? capacity : undefined;
+  const resources = [
+    ...(includes.beds ? [{ name: "Ziekenhuisbedden", own: visible(ownCapacity?.beds), team: visible(teamCapacity?.beds) }] : []),
+    ...(includes.cells ? [{ name: "Cellen", own: visible(ownCapacity?.cells), team: visible(teamCapacity?.cells) }] : []),
+  ].filter((item) => !includes.hideEmpty || item.own || item.team);
+  const schools = ((includes.ownSchools || includes.teamSchools) ? (ownCapacity?.schools ?? teamCapacity?.schools ?? []) : [])
+    .map((school, index) => ({
+      name: school.name,
+      own: includes.ownSchools ? visible(ownCapacity?.schools[index]) : undefined,
+      team: includes.teamSchools ? visible(teamCapacity?.schools[index]) : undefined,
+    })).filter((item) => !includes.hideEmpty || item.own || item.team);
   return <div className="report-page">
     <div className="section-heading"><div><h2>Progressdata</h2><p>Bezetting van ziekenhuisbedden, cellen en klaslokalen.</p></div>
-      <div className="progress-view-toggle" role="group" aria-label="Progressdata weergave">
-        <button type="button" aria-pressed={!compact} onClick={() => changeView(false)}>Normaal</button>
-        <button type="button" aria-pressed={compact} onClick={() => changeView(true)}>Compact</button>
+      <div className="progress-controls">
+        <div className="progress-view-toggle" role="group" aria-label="Progressdata weergave">
+          <button type="button" aria-pressed={!compact} onClick={() => changeView(false)}>Normaal</button>
+          <button type="button" aria-pressed={compact} onClick={() => changeView(true)}>Compact</button>
+        </div>
+        <SettingsButton label="Instellingen voor Progressdata" onClick={() => setShowSettings(true)} />
       </div>
       {viewError && <Failure message={viewError} />}
     </div>
+    {showSettings
+      ? <ProgressSettingsModal includes={includes} onChange={changeIncludes} error={includesError} onClose={() => setShowSettings(false)} />
+      : includesError && <Failure message={includesError} />}
     {!own.ok && <Failure message={`Eigen gebouwen: ${own.error}`} />}
     {!alliance.ok && <Failure message={`Teamgebouwen: ${alliance.error}`} />}
+    {includes.hideEmpty && resources.length === 0 && schools.length === 0 &&
+      <div className="empty-state">Geen diagrammen om weer te geven.</div>}
     {compact ? <div className="compact-capacity-grid">
-      {[
-        { name: "Ziekenhuisbedden", own: ownCapacity?.beds, team: teamCapacity?.beds },
-        { name: "Cellen", own: ownCapacity?.cells, team: teamCapacity?.cells },
-        ...(ownCapacity?.schools ?? teamCapacity?.schools ?? []).map((school, index) => ({
-          name: school.name, own: ownCapacity?.schools[index], team: teamCapacity?.schools[index],
-        })),
-      ].map((item) => <section className="data-panel compact-capacity-panel" key={item.name}>
+      {[...resources, ...schools].map((item) => <section className="data-panel compact-capacity-panel" key={item.name}>
         <h3>{item.name}</h3>
         <div className="compact-capacity-pair">
           {item.own && <CapacityCircle label="Eigen" capacity={item.own} />}
@@ -229,21 +490,32 @@ export function ProgressPage({ data }: { data: DashboardData }) {
         </div>
       </section>)}
     </div> : <>
-    <section className="data-panel capacity-panel"><h2>Ziekenhuisbedden</h2>
-      {ownCapacity && <CapacityBar label="Eigen" capacity={ownCapacity.beds} />}
-      {teamCapacity && <CapacityBar label="Team" capacity={teamCapacity.beds} />}
-    </section>
-    <section className="data-panel capacity-panel"><h2>Cellen</h2>
-      {ownCapacity && <CapacityBar label="Eigen" capacity={ownCapacity.cells} />}
-      {teamCapacity && <CapacityBar label="Team" capacity={teamCapacity.cells} />}
-    </section>
-    <div className="section-heading"><h2>Scholen</h2></div>
-    {(ownCapacity?.schools ?? teamCapacity?.schools ?? []).map((school, index) =>
-      <section className="data-panel capacity-panel" key={school.name}><h2>{school.name}</h2>
-        {ownCapacity && <CapacityBar label="Eigen" capacity={ownCapacity.schools[index]} />}
-        {teamCapacity && <CapacityBar label="Team" capacity={teamCapacity.schools[index]} />}
-      </section>)}
+    {resources.map((item) => <section className="data-panel capacity-panel" key={item.name}><h2>{item.name}</h2>
+      {item.own && <CapacityBar label="Eigen" capacity={item.own} />}
+      {item.team && <CapacityBar label="Team" capacity={item.team} />}
+    </section>)}
+    {(includes.hideEmpty ? schools.length > 0 : includes.ownSchools || includes.teamSchools) &&
+      <div className="section-heading"><h2>Scholen</h2></div>}
+    {schools.map((item) => <section className="data-panel capacity-panel" key={item.name}><h2>{item.name}</h2>
+      {item.own && <CapacityBar label="Eigen" capacity={item.own} />}
+      {item.team && <CapacityBar label="Team" capacity={item.team} />}
+    </section>)}
     </>}
+  </div>;
+}
+
+function CapacityBar({ label, capacity }: { label: string; capacity: Capacity }) {
+  const percentage = capacity.total === 0 ? 0 : capacity.used / capacity.total * 100;
+  const free = Math.max(0, capacity.total - capacity.used);
+  return <div className="capacity-row">
+    <div className="capacity-label"><strong>{label}</strong>
+      <span>{capacity.total === 0 ? "Geen capaciteit" : `${percentage.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}% in gebruik`}</span></div>
+    <div className={`capacity-track ${capacity.total === 0 ? "capacity-empty" : ""}`} role="meter" aria-label={`${label}: ${count(capacity.used)} in gebruik van ${count(capacity.total)}`}
+      aria-valuemin={0} aria-valuemax={Math.max(1, capacity.total)} aria-valuenow={Math.min(capacity.used, Math.max(1, capacity.total))}>
+      <div className="capacity-used" style={{ width: `${Math.min(100, percentage)}%` }} />
+    </div>
+    <div className="capacity-legend"><span>In gebruik: {count(capacity.used)}</span><span>Vrij: {count(free)} / Totaal: {count(capacity.total)}</span></div>
+    {capacity.used > capacity.total && <Failure message="De API meldt meer bezetting dan berekende capaciteit." />}
   </div>;
 }
 

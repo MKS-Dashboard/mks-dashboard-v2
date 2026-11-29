@@ -26,6 +26,7 @@ async function loadModule(path, mocks = {}) {
 }
 const reference = await loadModule("src/main/reference-data.ts");
 const pages = await loadModule("src/renderer/src/AccountPages.tsx");
+const pageData = await loadModule("src/renderer/src/page-data.ts");
 const infoblocks = await loadModule("src/renderer/src/infoblocks.ts");
 const rawPages = await loadModule("src/renderer/src/RawResponsesPage.tsx");
 const navigation = await loadModule("src/renderer/src/navigation.ts");
@@ -53,6 +54,276 @@ test("compact capacity circles preserve counts, zero capacity and overflow warni
   assert.match(overflow, /aria-valuenow="10"/);
   assert.match(overflow, /meer bezetting/);
   assert.match(overflow, /Vrij: <b>0<\/b>/);
+});
+
+test("vehicle usage shows visible status counts, bar proportions, unknowns and errors", () => {
+  const renderUsage = (result) => renderToStaticMarkup(createElement(dashboardPages.VehicleUsagePage, { result }));
+  const markup = renderUsage({ ok: true, data: [
+    { vehicle_type: 1, fms_show: 2, fms_real: 7 }, { vehicle_type: 1, fms_show: 2 },
+    { vehicle_type: 1, fms_show: 0 }, { vehicle_type: 1 }, { vehicle_type: 9999, fms_show: 42 },
+  ] });
+  assert.match(markup, /TS 8\/9/);
+  assert.match(markup, /TS 8\/9: Status 0: 1, Ter Plaatse: 2, Status onbekend: 1/);
+  assert.match(markup, /width:50%/);
+  assert.match(markup, /width:25%/);
+  assert.match(markup, /Onbekend voertuigtype 9999/);
+  assert.match(markup, /Status 42: 1/);
+  assert.doesNotMatch(markup, /Spraakaanvraag/);
+  const allStatuses = renderUsage({ ok: true, data: [1, 2, 3, 4, 5, 6, 7, 9]
+    .map((fms_show) => ({ vehicle_type: 1, fms_show })) });
+  assert.match(allStatuses, /Uitgerukt: 1, Ter Plaatse: 1, Vervoer: 1, Beschikbaar: 1, Op Post: 1, Niet beschikbaar: 1, Spraakaanvraag: 1, Wachtend op transport: 1/);
+  assert.match(renderUsage({ ok: true, data: [] }), /Geen voertuigen in bezit/);
+  assert.match(renderUsage({ ok: false, error: "Verbindingsfout" }), /Verbindingsfout/);
+  assert.match(renderUsage({ ok: true, data: [{ vehicle_type: 1, fms_show: "2" }] }), /fms_show/);
+  assert.equal(navigation.pageAllowed("vehicleUsage", false, "stable", false, false), false);
+  assert.equal(navigation.pageAllowed("vehicleUsage", true, "stable", false, false), true);
+});
+
+test("vehicle usage settings filter both chart views and survive reload", async () => {
+  const react = require("react");
+  let state = [];
+  let cursor = 0;
+  let effects = [];
+  const mockReact = {
+    ...react,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+    useEffect(effect) {
+      const index = cursor++;
+      if (!(index in state)) { state[index] = true; effects.push(effect); }
+    },
+  };
+  const pages = await loadModule("src/renderer/src/DashboardPages.tsx", { react: mockReact });
+  const previousStorage = globalThis.localStorage;
+  const values = new Map();
+  globalThis.localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const result = { ok: true, data: [
+    { vehicle_type: 1, fms_show: 2 }, { vehicle_type: 1, fms_show: 0 },
+    { vehicle_type: 9999, fms_show: null },
+  ] };
+  const find = (element, predicate) => {
+    if (!element || typeof element !== "object") return undefined;
+    if (predicate(element)) return element;
+    return react.Children.toArray(element.props?.children).map((child) => find(child, predicate)).find(Boolean);
+  };
+  const page = () => {
+    cursor = 0;
+    const element = pages.VehicleUsagePage({ result });
+    const pending = effects;
+    effects = [];
+    pending.forEach((effect) => effect());
+    return element;
+  };
+  const html = () => renderToStaticMarkup(page());
+  const open = () => find(page(), (element) => element.type?.name === "SettingsButton").props.onClick();
+  const toggle = (label, checked) => {
+    const modal = find(page(), (element) => element.type?.name === "VehicleUsageSettingsModal");
+    const rendered = modal.type(modal.props);
+    const container = find(rendered, (element) => element.type === "label" &&
+      react.Children.toArray(element.props.children)[0]?.props.children === label);
+    find(container, (element) => element.type === "input").props.onChange({ target: { checked } });
+  };
+  try {
+    html();
+    find(page(), (element) => element.props?.children === "Compact").props.onClick();
+    open();
+    toggle("Ter Plaatse", false);
+    let markup = html();
+    assert.match(markup, /conic-gradient/);
+    assert.match(markup, /TS 8\/9: Status 0: 1/);
+    assert.match(markup, /1 van 2 voertuigen/);
+    assert.doesNotMatch(markup, /TS 8\/9: Status 0: 1, Ter Plaatse/);
+    toggle("Brandweer", false);
+    assert.doesNotMatch(html(), /TS 8\/9: Status/);
+    toggle("Brandweer", true);
+    toggle("TS 8/9", false);
+    assert.doesNotMatch(html(), /TS 8\/9: Status/);
+    toggle("TS 8/9", true);
+    toggle("Status onbekend", false);
+    assert.doesNotMatch(html(), /Onbekend voertuigtype 9999: Status/);
+    state = [];
+    html();
+    markup = html();
+    assert.match(markup, /conic-gradient/);
+    assert.match(markup, /TS 8\/9: Status 0: 1/);
+    assert.doesNotMatch(markup, /Onbekend voertuigtype 9999: Status/);
+    find(page(), (element) => element.props?.children === "Normaal").props.onClick();
+    assert.match(html(), /vehicle-usage-track/);
+    values.set("mks-vehicle-usage-settings", '{"compact":"invalid"}');
+    state = [];
+    html();
+    assert.match(html(), /opgeslagen instellingen voor voertuiggebruik zijn ongeldig/);
+    state.length = 5;
+    open();
+    globalThis.localStorage.setItem = () => { throw new Error("Opslaan mislukt"); };
+    toggle("Brandweer", false);
+    markup = html();
+    assert.match(markup, /Opslaan mislukt/);
+    assert.match(markup, /TS 8\/9: Status 0: 1, Ter Plaatse: 1/);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+  }
+});
+
+test("progress diagram settings persist and filter both views independently", async () => {
+  const actualReact = require("react");
+  let state = [];
+  let cursor = 0;
+  let effects = [];
+  const mockReact = {
+    ...actualReact,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = typeof initial === "function" ? initial() : initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+    useEffect(effect) {
+      const index = cursor++;
+      if (!(index in state)) {
+        state[index] = true;
+        effects.push(effect);
+      }
+    },
+  };
+  const progress = await loadModule("src/renderer/src/DashboardPages.tsx", { react: mockReact });
+  const previousStorage = globalThis.localStorage;
+  const values = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+  const data = { buildings: { ok: true, data: [] }, allianceBuildings: { ok: true, data: [] } };
+  const find = (element, predicate) => {
+    if (!element || typeof element !== "object") return undefined;
+    if (predicate(element)) return element;
+    return actualReact.Children.toArray(element.props?.children)
+      .map((child) => find(child, predicate)).find(Boolean);
+  };
+  const page = () => {
+    cursor = 0;
+    const result = progress.ProgressPage({ data });
+    const pending = effects;
+    effects = [];
+    pending.forEach((effect) => effect());
+    return result;
+  };
+  const html = () => renderToStaticMarkup(page());
+  const click = (element) => element.props.onClick();
+  const settings = () => {
+    const modal = find(page(), (element) => element.type?.name === "ProgressSettingsModal");
+    return modal.type(modal.props);
+  };
+  const toggle = (label, checked) => {
+    const container = find(settings(), (element) =>
+      element.type === "label" && actualReact.Children.toArray(element.props.children)[0]?.props.children === label);
+    const input = find(container, (element) => element.type === "input");
+    input.props.onChange({ target: { checked } });
+  };
+  try {
+    let markup = html();
+    assert.match(markup, /<h2>Ziekenhuisbedden<\/h2>/);
+    assert.match(markup, /<h2>Cellen<\/h2>/);
+    assert.match(markup, /<h2>Scholen<\/h2>/);
+    click(find(page(), (element) => element.props?.label === "Instellingen voor Progressdata"));
+    const hideEmptyControl = find(settings(), (element) => element.type === "label" &&
+      actualReact.Children.toArray(element.props.children)[0]?.props.children === "Lege diagrammen verbergen");
+    assert.equal(find(hideEmptyControl, (element) => element.type === "input").props.checked, false);
+    toggle("Ziekenhuisbedden", false);
+    toggle("Cellen", false);
+    toggle("Eigen", false);
+    markup = html();
+    assert.doesNotMatch(markup, /<h2>Ziekenhuisbedden<\/h2>|<h2>Cellen<\/h2>/);
+    assert.match(markup, /<h2>Scholen<\/h2>/);
+    assert.doesNotMatch(markup, /aria-label="Eigen:/);
+    assert.match(markup, /aria-label="Team:/);
+    toggle("Eigen", true);
+    toggle("Team", false);
+    markup = html();
+    assert.match(markup, /aria-label="Eigen:/);
+    assert.doesNotMatch(markup, /aria-label="Team:/);
+    toggle("Eigen", false);
+    assert.doesNotMatch(html(), /<h2>Scholen<\/h2>/);
+    toggle("Team", true);
+    click(find(page(), (element) => element.props?.children === "Compact"));
+    markup = html();
+    assert.doesNotMatch(markup, /<h3>Ziekenhuisbedden<\/h3>|<h3>Cellen<\/h3>|aria-label="Eigen:/);
+    assert.match(markup, /aria-label="Team:/);
+    toggle("Eigen", true);
+    toggle("Team", false);
+    markup = html();
+    assert.match(markup, /aria-label="Eigen:/);
+    assert.doesNotMatch(markup, /aria-label="Team:/);
+    toggle("Eigen", false);
+    assert.doesNotMatch(html(), /class="data-panel compact-capacity-panel"/);
+    assert.deepEqual(JSON.parse(values.get("mks-progress-includes")),
+      { beds: false, cells: false, ownSchools: false, teamSchools: false, hideEmpty: false });
+    state = [];
+    html();
+    markup = html();
+    assert.doesNotMatch(markup, /class="data-panel compact-capacity-panel"/);
+    values.set("mks-progress-view", "normal");
+    values.set("mks-progress-includes", JSON.stringify({ beds: true, cells: true, ownSchools: true, teamSchools: true }));
+    data.buildings.data = [{ building_type: 2 }, { building_type: 5, prisoner_count: 1 }];
+    data.allianceBuildings.data = [{ building_type: 4 }];
+    state = [];
+    html();
+    assert.match(html(), /<h2>Politie, Academie<\/h2>/);
+    click(find(page(), (element) => element.props?.label === "Instellingen voor Progressdata"));
+    assert.equal(find(find(settings(), (element) => element.type === "label" &&
+      actualReact.Children.toArray(element.props.children)[0]?.props.children === "Lege diagrammen verbergen"),
+    (element) => element.type === "input").props.checked, false);
+    toggle("Lege diagrammen verbergen", true);
+    markup = html();
+    assert.match(markup, /<h2>Ziekenhuisbedden<\/h2>/);
+    assert.match(markup, /<h2>Cellen<\/h2>/);
+    assert.match(markup, /meer bezetting/);
+    assert.match(markup, /<h2>Brandweer, Academie<\/h2>/);
+    assert.doesNotMatch(markup, /<h2>Politie, Academie<\/h2>/);
+    assert.match(markup, /aria-label="Eigen: 1 in gebruik van 0"/);
+    assert.match(markup, /aria-label="Team: 0 in gebruik van 1"/);
+    assert.doesNotMatch(markup, /aria-label="(?:Eigen|Team): 0 in gebruik van 0"/);
+    click(find(page(), (element) => element.props?.children === "Compact"));
+    markup = html();
+    assert.match(markup, /<h3>Ziekenhuisbedden<\/h3>/);
+    assert.match(markup, /<h3>Brandweer, Academie<\/h3>/);
+    assert.doesNotMatch(markup, /<h3>Politie, Academie<\/h3>|aria-label="(?:Eigen|Team): 0 in gebruik van 0"/);
+    state = [];
+    html();
+    assert.doesNotMatch(html(), /<h3>Politie, Academie<\/h3>/);
+    data.buildings.data = [];
+    data.allianceBuildings.data = [];
+    assert.match(html(), /Geen diagrammen om weer te geven/);
+    assert.doesNotMatch(html(), /class="data-panel compact-capacity-panel"/);
+    click(find(page(), (element) => element.props?.label === "Instellingen voor Progressdata"));
+    toggle("Lege diagrammen verbergen", false);
+    assert.match(html(), /<h3>Politie, Academie<\/h3>/);
+    toggle("Lege diagrammen verbergen", true);
+    data.allianceBuildings = { ok: false, error: "Team niet beschikbaar" };
+    assert.match(html(), /Teamgebouwen: Team niet beschikbaar/);
+    data.allianceBuildings = { ok: true, data: [] };
+    values.set("mks-progress-includes", JSON.stringify({
+      beds: true, cells: true, ownSchools: true, teamSchools: true, hideEmpty: "invalid",
+    }));
+    state = [];
+    html();
+    assert.match(html(), /opgeslagen diagraminstellingen zijn ongeldig/);
+    values.set("mks-progress-includes", '{"beds":"invalid"}');
+    state = [];
+    html();
+    assert.match(html(), /opgeslagen diagraminstellingen zijn ongeldig/);
+    click(find(page(), (element) => element.props?.label === "Instellingen voor Progressdata"));
+    globalThis.localStorage.setItem = () => { throw new Error("Opslaan mislukt"); };
+    toggle("Cellen", false);
+    assert.match(html(), /Opslaan mislukt/);
+    assert.match(html(), /<h3>Cellen<\/h3>/);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+  }
 });
 const equipmentModel = await loadModule("src/renderer/src/dashboard-model.ts");
 const stats = await loadModule("scripts/project-stats.ts");
@@ -83,26 +354,26 @@ test("session notices distinguish rejected credentials from connection failures 
   ];
   const data = Object.fromEntries(resources.map((key) => [key, { ok: false, error: "Verbindingsfout" }]));
   data.missions = ok([]);
-  assert.equal(app.dashboardSessionStatus(data), "unverified");
-  const unverified = render(app.SavedSessionNotice, { status: app.dashboardSessionStatus(data) });
+  assert.equal(pageData.dashboardSessionStatus(data), "unverified");
+  const unverified = render(app.SavedSessionNotice, { status: pageData.dashboardSessionStatus(data) });
   assert.match(unverified, /kon niet worden gecontroleerd/);
   assert.match(unverified, /internetverbinding/);
   assert.doesNotMatch(unverified, /verlopen|Vul alleen iets in/);
   data.missions = { ok: false, error: "Redirect", errorCode: "session-invalid" };
-  assert.equal(app.dashboardSessionStatus(data), "unverified");
+  assert.equal(pageData.dashboardSessionStatus(data), "unverified");
   data.credits = { ok: false, error: "Sessie geweigerd", errorCode: "session-invalid" };
-  assert.equal(app.dashboardSessionStatus(data), "invalid");
-  const invalid = render(app.SavedSessionNotice, { status: app.dashboardSessionStatus(data) });
+  assert.equal(pageData.dashboardSessionStatus(data), "invalid");
+  const invalid = render(app.SavedSessionNotice, { status: pageData.dashboardSessionStatus(data) });
   assert.match(invalid, /role="alert"/);
   assert.match(invalid, /SessionID is verlopen of ongeldig/);
   assert.match(invalid, /Log opnieuw in bij Meldkamerspel/);
   assert.match(invalid, /plak je nieuwe SessionID hieronder/);
   assert.doesNotMatch(invalid, /Vul alleen iets in/);
   data.vehicles = ok([]);
-  assert.equal(app.dashboardSessionStatus(data), "valid");
+  assert.equal(pageData.dashboardSessionStatus(data), "valid");
   assert.match(render(app.SavedSessionNotice, { status: "valid" }), /Vul alleen iets in/);
   data.credits = ok({ user_id: 1 });
-  assert.equal(app.dashboardSessionStatus(data), "valid");
+  assert.equal(pageData.dashboardSessionStatus(data), "valid");
 });
 
 test("project statistics include application data and exclude other JSON, dependencies, outputs and blank lines", async () => {
@@ -615,7 +886,7 @@ test("game requests use cookie authentication only for account endpoints and nev
       assert.equal(requests.length, 11);
       assert.equal(failed.credits.ok, false);
       assert.equal(failed.credits.errorCode, [401, 302].includes(status) ? "session-invalid" : undefined);
-      assert.equal(app.dashboardSessionStatus(failed), [401, 302].includes(status) ? "invalid" : "unverified");
+      assert.equal(pageData.dashboardSessionStatus(failed), [401, 302].includes(status) ? "invalid" : "unverified");
       for (const key of ["missions", "pointsOfInterest", "allianceEvents"]) {
         assert.equal(failed[key].errorCode, undefined);
       }
@@ -625,13 +896,13 @@ test("game requests use cookie authentication only for account endpoints and nev
     const gameFetch = globalThis.fetch;
     globalThis.fetch = async () => { throw new TypeError("fetch failed"); };
     const offline = await load(event);
-    assert.equal(app.dashboardSessionStatus(offline), "unverified");
+    assert.equal(pageData.dashboardSessionStatus(offline), "unverified");
     assert.equal(offline.credits.errorCode, undefined);
     assert.match(offline.credits.error, /fetch failed/);
     globalThis.fetch = gameFetch;
     await setSession(event, "TEST%2Fsession==", false);
     status = 200;
-    assert.equal(app.dashboardSessionStatus(await load(event)), "valid");
+    assert.equal(pageData.dashboardSessionStatus(await load(event)), "valid");
     await handlers.get("auth:logout")(event);
     await assert.rejects(handlers.get("usage:log")(event), /accountgegevens/);
     hasSession = false;
@@ -729,6 +1000,8 @@ test("web-style groups contain unique known pages and keep team pages together",
   const grouped = navigation.navigationGroups.flatMap((group) => group.pages);
   assert.equal(new Set(grouped).size, grouped.length);
   for (const key of grouped) assert.ok(navigation.navigationPages.some((item) => item.key === key));
+  assert.deepEqual(navigation.navigationGroups.find((group) => group.label === "Voertuigen").pages,
+    ["vehicles", "vehicleUsage"]);
   assert.deepEqual(navigation.navigationGroups.find((group) => group.label === "Team").pages,
     ["allianceInfo", "allianceBuildings", "teamHospitals", "teamCells", "allianceSchoolings"]);
 });
@@ -739,10 +1012,10 @@ test("account usernames use the API field and the same fallback as account detai
     [{ name: "Legacyspeler" }, "Legacyspeler"],
     [{ user_name: 42 }, null], [{ user_name: " " }, null], [[], null], [null, null],
   ]) {
-    assert.equal(pages.accountUsername(ok(payload)), expected);
+    assert.equal(pageData.accountUsername(ok(payload)), expected);
   }
-  assert.equal(pages.accountUsername(undefined), null);
-  assert.equal(pages.accountUsername({ ok: false, error: "HTTP 503" }), null);
+  assert.equal(pageData.accountUsername(undefined), null);
+  assert.equal(pageData.accountUsername({ ok: false, error: "HTTP 503" }), null);
   assert.match(render(pages.AccountPage, { result: ok({ user_name: "Speler" }) }), /Speler/);
 });
 
@@ -862,13 +1135,13 @@ test("public reference HTTP errors remain explicit failures", async () => {
 });
 
 test("credit statistics split ordinary, planned and alliance missions and handle empty buckets", () => {
-  assert.deepEqual(pages.creditStatistics([
+  assert.deepEqual(pageData.creditStatistics([
     { average_credits: 100, additional: {} }, { average_credits: 300, additional: {} },
     { average_credits: 800, additional: { guard_mission: true } },
     { average_credits: 2000, additional: { only_alliance_mission: true } },
   ]), [2, 200, 1, 800, 1, 2000]);
-  assert.deepEqual(pages.creditStatistics([]), [0, "Geen missies", 0, "Geen missies", 0, "Geen missies"]);
-  assert.throws(() => pages.creditStatistics([{ average_credits: "100", additional: {} }]), /creditwaarde/);
+  assert.deepEqual(pageData.creditStatistics([]), [0, "Geen missies", 0, "Geen missies", 0, "Geen missies"]);
+  assert.throws(() => pageData.creditStatistics([{ average_credits: "100", additional: {} }]), /creditwaarde/);
 });
 
 test("missing team nicknames stay blank while configured nicknames remain visible", () => {

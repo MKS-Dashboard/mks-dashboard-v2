@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseVehicles, parseBuildings, vehicleOverview, buildingOverview, capacityOverview,
+  parseVehicles, parseVehicleUsage, parseBuildings, vehicleOverview, vehicleUsage, buildingOverview, capacityOverview,
 } from "../src/renderer/src/dashboard-model.ts";
 
 const building = (building_type, fields = {}) => ({ building_type, extensions: [], ...fields });
@@ -26,6 +26,26 @@ test("all types are counted without the old 200-record limit, including unknown 
   assert.equal(overview.total, 251);
   assert.equal(overview.categories[0].total, 250);
   assert.equal(overview.unknown[0].count, 1);
+});
+
+test("vehicle usage aggregates visible statuses per type, including missing and unfamiliar statuses", () => {
+  const rows = vehicleUsage(parseVehicleUsage([
+    { vehicle_type: 1, fms_show: 2, fms_real: 7 }, { vehicle_type: 1, fms_show: 2 },
+    { vehicle_type: 1, fms_show: 0 }, { vehicle_type: 1 },
+    { vehicle_type: 9999, fms_show: 42 }, { vehicle_type: 9999, fms_show: null },
+  ]));
+  assert.deepEqual(rows.find((item) => item.id === 1), {
+    id: 1, name: "TS 8/9", categories: ["Brandweer"], total: 4,
+    statuses: [{ status: 0, count: 1 }, { status: 2, count: 2 }, { status: null, count: 1 }],
+  });
+  assert.deepEqual(rows.find((item) => item.id === 9999), {
+    id: 9999, name: "Onbekend voertuigtype 9999", categories: ["Overige"], total: 2,
+    statuses: [{ status: 42, count: 1 }, { status: null, count: 1 }],
+  });
+  assert.deepEqual(vehicleUsage(parseVehicleUsage([])), []);
+  for (const status of [-1, 1.5, "2", {}, false]) {
+    assert.throws(() => parseVehicleUsage([{ vehicle_type: 1, fms_show: status }]), /fms_show/);
+  }
 });
 
 test("buildings normalize small stations and count levels and SAR hangars without mutating API data", () => {

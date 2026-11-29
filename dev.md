@@ -15,6 +15,8 @@ npm.cmd run dev
 
 Stop de dev-app met **Ctrl+C** in de terminal. Start daarna opnieuw met `npm.cmd run dev`. Herstart na wijzigingen aan het main-proces om zeker te zijn dat de nieuwe code wordt gebruikt.
 
+Wijzigingen aan React-componenten worden meestal met Fast Refresh bijgewerkt zonder de appstatus te verliezen. Houd exports van gewone functies en waarden buiten componentbestanden, zodat Fast Refresh deze kan herkennen. Wijzigingen aan gedeelde code kunnen alsnog een paginavernieuwing veroorzaken; na wijzigingen aan het main-proces of preloadscript is een herstart nodig.
+
 ### Problemen met npm op Windows
 
 Als PowerShell meldt dat `npm.ps1` niet mag worden uitgevoerd, gebruik dan `npm.cmd` zoals hierboven. Hiervoor hoef je het PowerShell-uitvoeringsbeleid niet te wijzigen.
@@ -52,6 +54,8 @@ node --test scripts\desktop-pages.test.mjs
 ## Gegevens en authenticatie
 
 Equipment wordt als accountgegevens opgehaald via `/api/equipments`, met dezelfde cookie-authenticatie als voertuigen. De pagina gebruikt `equipment_type` voor catalogusnamen; `vehicle_id` en `assigned_vehicle_id` worden afzonderlijk getoond. Onbekende typen blijven zichtbaar en worden in het errorrapport vermeld. Equipmentnamen staan in [equipments.json](src/renderer/src/data/equipments.json); gebouwen en voertuigen worden gekoppeld aan de al opgehaalde accountgegevens.
+
+Voertuiggebruik toont per voertuigtype de verdeling van de zichtbare statuscodes (`fms_show`) uit `/api/vehicles`. Bekende codes worden als statusnamen weergegeven; onbekende codes en ontbrekende statussen worden apart meegeteld. Het overzicht gebruikt de laatst opgehaalde voertuiggegevens en ververst samen met de rest van het dashboard. De instellingen en de keuze tussen balken en cirkeldiagrammen worden lokaal onthouden. Verborgen statussen worden niet in de verdeling opgenomen; het weergegeven aantal laat dan ook het oorspronkelijke totaal zien.
 
 Gameverzoeken worden in het Electron-main-proces lokaal uitgevoerd en zijn alleen-lezen. De app gebruikt geen MKS-proxy.
 

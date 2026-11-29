@@ -1,0 +1,52 @@
+import { dashboardResources, type DashboardData, type DashboardResourceResult } from "../../shared/contracts";
+
+export function read<T>(result: DashboardResourceResult, parse: (data: unknown) => T):
+  { ok: true; value: T } | { ok: false; error: string } {
+  if (!result.ok) return result;
+  try {
+    return { ok: true, value: parse(result.data) };
+  } catch (cause) {
+    return { ok: false, error: cause instanceof Error ? cause.message : "De gegevens konden niet worden verwerkt." };
+  }
+}
+
+export function dashboardSessionStatus(data: DashboardData): "valid" | "invalid" | "unverified" {
+  const results = dashboardResources.filter(({ sessionRequired }) => sessionRequired).map(({ key }) => data[key]);
+  if (results.some((result) => result.ok)) return "valid";
+  return results.some((result) => !result.ok && result.errorCode === "session-invalid") ? "invalid" : "unverified";
+}
+
+export function record(data: unknown): Record<string, unknown> {
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("De gegevens hebben een ongeldig formaat.");
+  return data as Record<string, unknown>;
+}
+
+export function list(data: unknown): unknown[] {
+  if (!Array.isArray(data)) throw new Error("De gegevens bevatten geen lijst.");
+  return data;
+}
+
+export function accountUsername(result: DashboardResourceResult | undefined): string | null {
+  if (!result?.ok || !result.data || typeof result.data !== "object" || Array.isArray(result.data)) return null;
+  const account = record(result.data);
+  const name = account.user_name ?? account.name;
+  return typeof name === "string" && name.trim() ? name.trim() : null;
+}
+
+export function creditStatistics(data: unknown) {
+  const missions = list(data).map((item) => {
+    const mission = record(item);
+    const additional = record(mission.additional);
+    if (typeof mission.average_credits !== "number" || !Number.isFinite(mission.average_credits)) {
+      throw new Error("Een missie heeft geen geldige creditwaarde.");
+    }
+    return { credits: mission.average_credits, alliance: additional.only_alliance_mission === true, planned: additional.guard_mission === true };
+  });
+  const stats = (items: typeof missions): (string | number)[] => [items.length, items.length ?
+    items.reduce((sum, item) => sum + item.credits, 0) / items.length : "Geen missies"];
+  return [
+    ...stats(missions.filter((mission) => !mission.alliance && !mission.planned)),
+    ...stats(missions.filter((mission) => mission.planned)),
+    ...stats(missions.filter((mission) => mission.alliance)),
+  ];
+}

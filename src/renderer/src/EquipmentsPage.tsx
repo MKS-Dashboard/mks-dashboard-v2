@@ -1,6 +1,7 @@
 import type { DashboardResourceResult } from "../../shared/contracts";
 import { DataTable } from "./AccountPages";
-import { Failure, read } from "./DashboardPages";
+import { Failure } from "./DashboardPages";
+import { read } from "./page-data";
 import { parseBuildings, parseEquipments, parseVehicles, vehicleCategories } from "./dashboard-model";
 import catalog from "./data/equipments.json";
 

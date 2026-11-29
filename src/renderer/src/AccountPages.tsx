@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import {
   gameLocales, type DashboardResourceResult, type ReferenceKey,
 } from "../../shared/contracts";
-import { Failure, read, Table } from "./DashboardPages";
+import { Failure, Table } from "./DashboardPages";
+import { accountUsername, creditStatistics, list, read, record } from "./page-data";
 import { parseBuildings, capacityOverview, type Building } from "./dashboard-model";
 import specializations from "./data/specializations.json";
 import { schoolingRecords } from "./schoolings";
@@ -63,14 +64,6 @@ export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0,
   </section>;
 }
 
-function record(data: unknown): Record<string, unknown> {
-  if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("De gegevens hebben een ongeldig formaat.");
-  return data as Record<string, unknown>;
-}
-function list(data: unknown): unknown[] {
-  if (!Array.isArray(data)) throw new Error("De gegevens bevatten geen lijst.");
-  return data;
-}
 function scalar(value: unknown): Scalar {
   return typeof value === "string" || typeof value === "number" && Number.isFinite(value) ? value : "Niet beschikbaar";
 }
@@ -83,13 +76,6 @@ function accountNumber(value: unknown): Scalar {
 }
 function yes(value: unknown): string {
   return value === true ? "Ja" : value === false ? "Nee" : "Niet beschikbaar";
-}
-
-export function accountUsername(result: DashboardResourceResult | undefined): string | null {
-  if (!result?.ok || !result.data || typeof result.data !== "object" || Array.isArray(result.data)) return null;
-  const account = record(result.data);
-  const name = account.user_name ?? account.name;
-  return typeof name === "string" && name.trim() ? name.trim() : null;
 }
 
 export function AccountPage({ result }: { result: DashboardResourceResult }) {
@@ -267,24 +253,6 @@ export function DesktopIssuesContent({ result, onRefresh }: {
         rows={rows(parsed.value.filter((issue) => !nextRelease(issue)))} linkColumn={3} rawColumns={[0]} />
     </>}
   </div>;
-}
-
-export function creditStatistics(data: unknown) {
-  const missions = list(data).map((item) => {
-    const mission = record(item);
-    const additional = record(mission.additional);
-    if (typeof mission.average_credits !== "number" || !Number.isFinite(mission.average_credits)) {
-      throw new Error("Een missie heeft geen geldige creditwaarde.");
-    }
-    return { credits: mission.average_credits, alliance: additional.only_alliance_mission === true, planned: additional.guard_mission === true };
-  });
-  const stats = (items: typeof missions): Scalar[] => [items.length, items.length ?
-    items.reduce((sum, item) => sum + item.credits, 0) / items.length : "Geen missies"];
-  return [
-    ...stats(missions.filter((mission) => !mission.alliance && !mission.planned)),
-    ...stats(missions.filter((mission) => mission.planned)),
-    ...stats(missions.filter((mission) => mission.alliance)),
-  ];
 }
 
 export function CreditsPage() {

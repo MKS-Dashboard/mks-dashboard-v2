@@ -1321,6 +1321,85 @@ input:focus-visible {
   background: #e9edf3;
 }
 
+.vehicle-usage-track {
+  display: flex;
+  height: 24px;
+  margin: 10px 0;
+  overflow: hidden;
+  border-radius: 5px;
+}
+
+.vehicle-usage-segment {
+  height: 100%;
+}
+
+.vehicle-usage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  font-size: 13px;
+}
+
+.vehicle-usage-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vehicle-usage-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.vehicle-usage-list {
+  display: grid;
+  gap: 20px;
+}
+
+.vehicle-usage-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.vehicle-usage-controls {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+}
+
+.vehicle-usage-view-controls {
+  flex-shrink: 0;
+}
+
+.vehicle-usage-compact .capacity-label {
+  align-items: flex-start;
+}
+
+.vehicle-usage-circle {
+  margin: 14px auto;
+}
+
+.vehicle-usage-compact .vehicle-usage-legend {
+  gap: 6px 12px;
+  font-size: 11px;
+}
+
+.vehicle-settings-group {
+  margin-top: 16px;
+}
+
+.vehicle-settings-group summary {
+  color: #2a3748;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.vehicle-settings-search {
+  width: 100%;
+  margin-top: 10px;
+}
+
 .progress-view-toggle {
   display: flex;
   gap: 4px;
@@ -1342,6 +1421,180 @@ input:focus-visible {
 .progress-view-toggle button[aria-pressed="true"] {
   color: #fff;
   background: #d72d35;
+}
+
+.progress-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-button {
+  padding: 8px;
+  border: 1px solid #e9edf3;
+  border-radius: 8px;
+  background: #fff;
+  color: #627088;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+}
+
+.settings-button:hover {
+  color: #d72d35;
+  border-color: #d72d35;
+  background: #fff5f5;
+}
+
+.settings-button:active {
+  transform: scale(0.95);
+}
+
+.modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  animation: fadeIn 0.2s ease;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.modal-content {
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.15);
+  max-width: 500px;
+  max-height: 90vh;
+  overflow-y: auto;
+  width: 90%;
+  animation: slideUp 0.3s ease;
+}
+
+@keyframes slideUp {
+  from {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px;
+  border-bottom: 1px solid #e9edf3;
+}
+
+.modal-header h2 {
+  margin: 0;
+  font-size: 18px;
+  color: #2a3748;
+}
+
+.modal-close {
+  background: none;
+  border: none;
+  font-size: 28px;
+  color: #8a95a5;
+  cursor: pointer;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.2s ease;
+}
+
+.modal-close:hover {
+  color: #d72d35;
+}
+
+.modal-body {
+  padding: 20px;
+  color: #627088;
+  font-size: 14px;
+}
+
+.modal-body p {
+  margin: 0 0 15px 0;
+  line-height: 1.6;
+}
+
+.settings-section {
+  margin-top: 20px;
+}
+
+.settings-section h3 {
+  margin: 0 0 10px 0;
+  font-size: 14px;
+  color: #2a3748;
+  font-weight: 600;
+}
+
+.progress-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  cursor: pointer;
+}
+
+.setting-description {
+  margin: 0;
+  font-size: 13px;
+  color: #8a95a5;
+  line-height: 1.5;
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 20px;
+  border-top: 1px solid #e9edf3;
+}
+
+.button-primary {
+  padding: 10px 20px;
+  background: #d72d35;
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.button-primary:hover {
+  background: #c72430;
+  box-shadow: 0 4px 12px rgba(215, 45, 53, 0.3);
+}
+
+.button-primary:active {
+  transform: scale(0.98);
 }
 
 .compact-capacity-grid {

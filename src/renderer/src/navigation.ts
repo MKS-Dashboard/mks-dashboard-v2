@@ -2,6 +2,7 @@ import { dashboardResources, type AppInfo, type DashboardResourceKey } from "../
 import { infoblocksAllowed, isInfoblockPage } from "./infoblocks";
 
 export const extraPages = [
+  { key: "vehicleUsage", label: "Voertuiggebruik" },
   { key: "progressdata", label: "Progressdata" },
   { key: "specializations", label: "Gebouwspecialisaties" },
   { key: "hospitals", label: "Eigen ziekenhuizen" },
@@ -20,6 +21,7 @@ export const extraPages = [
 export type PageKey = "overview" | "settings" | "about" | "rawResponses" | typeof extraPages[number]["key"] | DashboardResourceKey;
 
 export const navigationGroups: { label: string; pages: PageKey[] }[] = [
+  { label: "Voertuigen", pages: ["vehicles", "vehicleUsage"] },
   { label: "Gebouwen", pages: ["buildings", "specializations", "hospitals", "cells", "schoolings"] },
   { label: "Team", pages: ["allianceInfo", "allianceBuildings", "teamHospitals", "teamCells", "allianceSchoolings"] },
   { label: "Informatie", pages: ["information", "awards", "pointsOfInterest", "largeAllianceMissions", "allianceEvents", "missions", "plannedMissions", "seasonalEvents"] },

@@ -103,6 +103,39 @@ export function parseVehicles(value: unknown): Vehicle[] {
   });
 }
 
+export function parseVehicleUsage(value: unknown): (Vehicle & { status: number | null })[] {
+  const records = array(value);
+  const vehicles = parseVehicles(records);
+  return vehicles.map((vehicle, index) => {
+    const status = object(records[index]).fms_show;
+    if (status != null && (typeof status !== "number" || !Number.isSafeInteger(status) || status < 0)) {
+      throw new Error("Het API-veld 'fms_show' is geen geldige voertuigstatus.");
+    }
+    return { ...vehicle, status: status ?? null };
+  });
+}
+
+export function vehicleUsage(vehicles: (Vehicle & { status: number | null })[]) {
+  const types = new Map<number, { name: string; categories: string[]; total: number; statuses: Map<number | null, number> }>();
+  for (const vehicle of vehicles) {
+    let type = types.get(vehicle.type);
+    if (!type) {
+      const info = catalog.vehicles.find((item) => item.id === vehicle.type);
+      const categories = [...new Set(info?.categories.map((category) => category === "RWS" ? "Rijkswaterstaat" : category) ?? [])];
+      type = { name: info?.name ?? `Onbekend voertuigtype ${vehicle.type}`,
+        categories: categories.length ? categories : ["Overige"], total: 0, statuses: new Map() };
+      types.set(vehicle.type, type);
+    }
+    type.total++;
+    type.statuses.set(vehicle.status, (type.statuses.get(vehicle.status) ?? 0) + 1);
+  }
+  return [...types].map(([id, type]) => ({
+    id, name: type.name, categories: type.categories, total: type.total,
+    statuses: [...type.statuses].map(([status, count]) => ({ status, count }))
+      .sort((a, b) => a.status === null ? 1 : b.status === null ? -1 : a.status - b.status),
+  })).sort((a, b) => a.name.localeCompare(b.name, "nl") || a.id - b.id);
+}
+
 export function parseBuildings(value: unknown): Building[] {
   return array(value).map((item) => {
     const record = object(item);

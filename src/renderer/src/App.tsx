@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { BuildingsPage, ProgressPage, read, VehiclesPage, VehicleDetailsPage } from "./DashboardPages";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { BuildingsPage, ProgressPage, VehiclesPage, VehicleDetailsPage, VehicleUsagePage } from "./DashboardPages";
+import { accountUsername, dashboardSessionStatus, read } from "./page-data";
 import { schoolingRecords } from "./schoolings";
 import { defaultRefreshMinutes, parseRefreshMinutes, refreshCountdown, refreshDue } from "./refresh-interval";
-import { accountUsername, AccountPage, AlliancePage, BuildingDetailsPage, CreditsPage, DesktopIssuesOverview, SchoolingsPage, SuggestionsPage } from "./AccountPages";
+import { AccountPage, AlliancePage, BuildingDetailsPage, CreditsPage, DesktopIssuesOverview, SchoolingsPage, SuggestionsPage } from "./AccountPages";
 import { AllianceEventsPage, AllianceMissionsPage, AwardsPage, EventsPage, InformationPage, MissionsPage, PlannedMissionsPage, POIPage } from "./InformationPages";
 import { infoblocksAllowed, isInfoblockPage } from "./infoblocks";
 import { RawResponsesPage } from "./RawResponsesPage";
@@ -222,12 +223,6 @@ export function SessionIdInstructions() {
       <p>Behandel je SessionID als een wachtwoord: deel deze nooit, ook niet in screenshots of foutrapporten.</p>
     </details>
   );
-}
-
-export function dashboardSessionStatus(data: DashboardData): "valid" | "invalid" | "unverified" {
-  const results = dashboardResources.filter(({ sessionRequired }) => sessionRequired).map(({ key }) => data[key]);
-  if (results.some((result) => result.ok)) return "valid";
-  return results.some((result) => !result.ok && result.errorCode === "session-invalid") ? "invalid" : "unverified";
 }
 
 export function SavedSessionNotice({ status }: { status: "valid" | "invalid" | "unverified" }) {
@@ -617,21 +612,22 @@ function App() {
           <button className={`nav-item ${page === "overview" ? "active" : ""}`} title="Overzicht" onClick={() => setPage("overview")}>
             <span className="nav-icon" aria-hidden="true">O</span><span className="nav-label">Overzicht</span>
           </button>
-          {visiblePages.filter((item) => item.key === "vehicles" || item.key === "equipments").map(navigationButton)}
           {navigationGroups.map((group) => {
             const items = group.pages.flatMap((key) => visiblePages.filter((item) => item.key === key));
             if (!items.length) return null;
             return (
-              <details className="nav-group" key={group.label} open>
+              <Fragment key={group.label}><details className="nav-group" open>
                 <summary className={`nav-item ${group.pages.includes(page) ? "active" : ""}`} title={group.label}>
                   <span className="nav-icon" aria-hidden="true">{group.label.slice(0, 1)}</span><span className="nav-label">{group.label}</span>
                   <span className="nav-group-chevron" aria-hidden="true">▾</span>
                 </summary>
                 <div className="nav-group-items">{items.map(navigationButton)}</div>
               </details>
+              {group.pages.includes("vehicles") && visiblePages.filter((item) => item.key === "equipments").map(navigationButton)}
+              </Fragment>
             );
           })}
-          {visiblePages.filter((item) => item.key !== "vehicles" && item.key !== "equipments" &&
+          {visiblePages.filter((item) => item.key !== "equipments" &&
             !navigationGroups.some((group) => group.pages.includes(item.key))).map(navigationButton)}
           {showDevMode && (
             <button className={`nav-item ${page === "rawResponses" ? "active" : ""}`} title="Raw API-responses" onClick={() => setPage("rawResponses")}>
@@ -913,6 +909,7 @@ function App() {
             onShowDetails={setSelectedEquipmentType} onBack={() => setSelectedEquipmentType(null)} />}
           {page === "vehicles" && data && selectedVehicleTypeId === null && <VehiclesPage result={data.vehicles} onShowDetails={(id) => setSelectedVehicleTypeId(id)} />}
           {page === "vehicles" && data && selectedVehicleTypeId !== null && <VehicleDetailsPage result={data.vehicles} buildingsResult={data.buildings} vehicleTypeId={selectedVehicleTypeId} gameVersion={gameVersion} onBack={() => setSelectedVehicleTypeId(null)} />}
+          {page === "vehicleUsage" && data && <VehicleUsagePage result={data.vehicles} />}
           {page === "buildings" && data && <BuildingsPage result={data.buildings} />}
           {page === "allianceBuildings" && data && <BuildingsPage result={data.allianceBuildings} alliance />}
           {page === "progressdata" && data && <ProgressPage data={data} />}
