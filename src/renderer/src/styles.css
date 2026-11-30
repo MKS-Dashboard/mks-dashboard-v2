@@ -1415,36 +1415,147 @@ input:focus-visible {
   max-width: 100%;
 }
 
+.vehicle-filters-dialog .vehicle-building-search {
+  width: 100%;
+  margin-bottom: 8px;
+}
+
 .vehicle-list-controls .back-button {
   margin-bottom: 0;
 }
 
-.vehicle-status-filter {
-  position: relative;
+.vehicle-filters-dialog {
+  padding: 0;
+  border: none;
+  color: inherit;
 }
 
-.vehicle-status-filter summary {
+.vehicle-filters-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.vehicle-filters-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.vehicle-filters-dialog .modal-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.vehicle-filters-dialog .modal-header,
+.vehicle-filters-dialog .modal-footer {
+  flex-shrink: 0;
+}
+
+.vehicle-filter-group {
+  min-width: 0;
+  margin-bottom: 12px;
+  border: 1px solid #e9edf3;
+  border-radius: 8px;
+}
+
+.vehicle-filter-group:last-child {
+  margin-bottom: 0;
+}
+
+.vehicle-filter-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
   list-style: none;
-  white-space: nowrap;
+  cursor: pointer;
 }
 
-.vehicle-status-filter summary::-webkit-details-marker {
+.vehicle-filter-group > summary::-webkit-details-marker {
   display: none;
 }
 
-.vehicle-status-menu {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 6px);
-  right: 0;
-  width: 240px;
-  max-height: 300px;
+.vehicle-filter-group > summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid #627088;
+  border-bottom: 2px solid #627088;
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
+.vehicle-filter-group[open] > summary::after {
+  transform: rotate(225deg);
+}
+
+.vehicle-filter-summary {
+  display: grid;
+  gap: 4px;
+}
+
+.vehicle-filter-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-weight: 600;
+  color: #2a3748;
+}
+
+.vehicle-filter-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #edf3fa;
+  color: #2673b8;
+  font-size: 11px;
+}
+
+.vehicle-filter-description {
+  font-size: 12px;
+  font-weight: 400;
+  color: #627088;
+}
+
+.vehicle-filter-content {
+  padding: 0 14px 14px;
+}
+
+.vehicle-filter-options {
+  max-height: min(240px, 30vh);
   overflow-y: auto;
-  padding: 12px;
-  border: 1px solid #e9edf3;
-  border-radius: 8px;
-  background: #fff;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  overscroll-behavior: contain;
+}
+
+.vehicle-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #e9edf3;
+}
+
+.vehicle-building-type {
+  border-bottom: 1px solid #e9edf3;
+}
+
+.vehicle-building-type:last-child {
+  border-bottom: none;
+}
+
+.vehicle-building-type > summary {
+  padding: 10px 0;
+  cursor: pointer;
+  font-weight: 600;
+  color: #2a3748;
+}
+
+.vehicle-building-type > summary span {
+  font-weight: 400;
+  color: #627088;
+}
+
+.vehicle-building-type .progress-setting {
+  padding-left: 14px;
 }
 
 .vehicle-usage-heading {
@@ -1498,19 +1609,9 @@ input:focus-visible {
   font-size: 11px;
 }
 
-.vehicle-settings-group {
-  margin-top: 16px;
-}
-
-.vehicle-settings-group summary {
-  color: #2a3748;
-  font-weight: 600;
-  cursor: pointer;
-}
-
 .vehicle-settings-search {
   width: 100%;
-  margin-top: 10px;
+  margin-bottom: 8px;
 }
 
 .progress-view-toggle {
@@ -1543,6 +1644,7 @@ input:focus-visible {
 }
 
 .settings-button {
+  position: relative;
   padding: 8px;
   border: 1px solid #e9edf3;
   border-radius: 8px;
@@ -1561,31 +1663,24 @@ input:focus-visible {
   background: #fff5f5;
 }
 
+.settings-active-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #d72d35;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
 .settings-button:active {
   transform: scale(0.95);
-}
-
-.modal-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 1000;
-  animation: fadeIn 0.2s ease;
-}
-
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .modal-content {
@@ -1652,17 +1747,6 @@ input:focus-visible {
 .modal-body p {
   margin: 0 0 15px 0;
   line-height: 1.6;
-}
-
-.settings-section {
-  margin-top: 20px;
-}
-
-.settings-section h3 {
-  margin: 0 0 10px 0;
-  font-size: 14px;
-  color: #2a3748;
-  font-weight: 600;
 }
 
 .progress-setting {

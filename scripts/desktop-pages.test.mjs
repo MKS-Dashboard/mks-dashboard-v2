@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
+const ok = (data) => ({ ok: true, data });
 async function loadModule(path, mocks = {}) {
   const result = await build({
     entryPoints: [path], bundle: true, write: false, platform: "node",
@@ -91,19 +92,7 @@ test("vehicle overview displays catalog services without a predefined presentati
   assert.match(markup, /Berger-K/);
 });
 
-test("vehicle status filters apply to the overview and remain selected in vehicle details", async () => {
-  const react = require("react");
-  let state = [];
-  let cursor = 0;
-  const mockReact = {
-    ...react,
-    useState(initial) {
-      const index = cursor++;
-      if (!(index in state)) state[index] = initial;
-      return [state[index], (value) => { state[index] = typeof value === "function" ? value(state[index]) : value; }];
-    },
-  };
-  const pages = await loadModule("src/renderer/src/DashboardPages.tsx", { react: mockReact });
+test("vehicle status filters apply to the overview and remain selected in vehicle details", () => {
   let selectedType = null;
   let selection = { mode: "exclude", statuses: [] };
   const props = {
@@ -114,11 +103,11 @@ test("vehicle status filters apply to the overview and remain selected in vehicl
       { id: 4, caption: "Andere type", vehicle_type: 2, fms_show: 4 },
     ] },
     buildingsResult: { ok: true, data: [] }, gameVersion: "brandweer", onShowDetails() {}, onBack() {},
+    buildingSelection: null, onBuildingSelectionChange() {},
     onSelectionChange(value) { selection = value; },
   };
   const page = () => {
-    cursor = 0;
-    return pages.VehiclesSection({ ...props, selectedType, selection });
+    return dashboardPages.VehiclesSection({ ...props, selectedType, selection });
   };
   const html = () => renderToStaticMarkup(page());
   let child = page();
@@ -164,6 +153,133 @@ test("vehicle status selections reject malformed storage and only include explic
   for (const raw of ["{", "{}", '{"mode":"include","statuses":[-1]}', '{"mode":"exclude","statuses":["2"]}']) {
     assert.throws(() => pageData.parseVehicleStatusSelection(raw));
   }
+});
+
+test("vehicle building filters combine with statuses and preserve missing and unresolved locations", () => {
+  let buildingSelection = null;
+  let selection = { mode: "exclude", statuses: [] };
+  let selectedType = null;
+  const props = {
+    result: ok([
+      { id: 1, caption: "Noord beschikbaar", vehicle_type: 1, building_id: 7, fms_show: 4 },
+      { id: 2, caption: "Zuid beschikbaar", vehicle_type: 1, building_id: 8, fms_show: 4 },
+      { id: 3, caption: "Noord uitgerukt", vehicle_type: 1, building_id: 7, fms_show: 1 },
+      { id: 4, caption: "Zonder locatie", vehicle_type: 1, fms_show: 4 },
+      { id: 5, caption: "Onopgeloste locatie", vehicle_type: 1, building_id: 999, fms_show: 4 },
+    ]),
+    buildingsResult: ok([
+      { id: 7, caption: "Kazerne Noord", building_type: 0 },
+      { id: 8, caption: "Kazerne Zuid", building_type: 0 },
+    ]),
+    gameVersion: "brandweer", onShowDetails() {}, onBack() {},
+    onSelectionChange(value) { selection = value; },
+    onBuildingSelectionChange(value) { buildingSelection = value; },
+  };
+  const page = () => dashboardPages.VehiclesSection({ ...props, selection, buildingSelection, selectedType });
+  const html = () => renderToStaticMarkup(page());
+  let child = page();
+  assert.deepEqual(child.props.buildingFilter.options.map((option) => option.name),
+    ["Gebouw 999 (naam onbekend)", "Kazerne Noord", "Kazerne Zuid", "Standplaats onbekend"]);
+  child.props.buildingFilter.onChange([7, null]);
+  assert.match(html(), /3 voertuigen op geselecteerde standplaatsen/);
+  child = page();
+  child.props.statusFilter.onChange(1, false);
+  assert.match(html(), /2 voertuigen met geselecteerde status op geselecteerde standplaatsen/);
+  selectedType = 1;
+  let markup = html();
+  assert.match(markup, /Noord beschikbaar/);
+  assert.match(markup, /Zonder locatie/);
+  assert.doesNotMatch(markup, /Zuid beschikbaar|Noord uitgerukt|Onopgeloste locatie/);
+  page().props.statusFilter.onReset();
+  assert.match(html(), /Noord uitgerukt/);
+  page().props.buildingFilter.onChange([]);
+  assert.match(html(), /0 voertuigen van dit type/);
+  page().props.buildingFilter.onChange([999]);
+  assert.match(html(), /Onopgeloste locatie/);
+  assert.doesNotMatch(html(), /Noord beschikbaar/);
+  page().props.buildingFilter.onChange(null);
+  assert.match(html(), /Zuid beschikbaar/);
+  selectedType = null;
+  props.buildingsResult = { ok: false, error: "Gebouwen offline" };
+  buildingSelection = [12345];
+  child = page();
+  assert.ok(child.props.buildingFilter.options.some((option) => option.id === 12345));
+  markup = html();
+  assert.match(markup, /Gebouwlocaties konden niet worden geladen: Gebouwen offline/);
+  assert.match(markup, /0 voertuigen op geselecteerde standplaatsen/);
+});
+
+test("standplaats groups use catalog building types and retain small, unknown and unresolved buildings", () => {
+  const child = dashboardPages.VehiclesSection({
+    result: { ok: true, data: [
+      { id: 11, vehicle_type: 1, building_id: 999 },
+      { id: 12, vehicle_type: 1 },
+    ] },
+    buildingsResult: { ok: true, data: [
+      { id: 1, caption: "Kazerne Noord", building_type: 0 },
+      { id: 2, caption: "Kazerne Zuid", building_type: 0 },
+      { id: 3, caption: "Bureau", building_type: 5 },
+      { id: 4, caption: "Kleine kazerne", building_type: 0, small_building: true },
+      { id: 5, caption: "Nieuw gebouw", building_type: 12345 },
+    ] },
+    selectedType: null, gameVersion: "brandweer",
+    selection: { mode: "exclude", statuses: [] }, buildingSelection: [888],
+    onSelectionChange() {}, onBuildingSelectionChange() {}, onShowDetails() {}, onBack() {},
+  });
+  const types = new Map(child.props.buildingFilter.options.map((option) => [option.id, option.typeName]));
+  assert.equal(types.get(1), "Brandweer, Kazerne");
+  assert.equal(types.get(2), types.get(1));
+  assert.equal(types.get(3), "Politie, Opkomstbureau");
+  assert.equal(types.get(4), "Brandweer, Kazerne (Klein)");
+  assert.equal(types.get(5), "Onbekend gebouwtype 12345");
+  for (const id of [999, 888, null]) assert.equal(types.get(id), "Gebouwtype onbekend");
+  const markup = renderToStaticMarkup(child);
+  assert.equal((markup.match(/<details class="vehicle-building-type">/g) ?? []).length, 5);
+  assert.match(markup, /<summary>Brandweer, Kazerne <span>\(2\)<\/span><\/summary>/);
+  assert.match(markup, /<summary>Gebouwtype onbekend <span>\(3\)<\/span><\/summary>/);
+});
+
+test("stored building selections distinguish all, none and unknown and reject malformed values", () => {
+  assert.equal(pageData.parseVehicleBuildingSelection("null"), null);
+  assert.deepEqual(pageData.parseVehicleBuildingSelection("[]"), []);
+  const selection = pageData.parseVehicleBuildingSelection("[7,null,7]");
+  assert.deepEqual(selection, [7, null]);
+  assert.equal(pageData.vehicleBuildingIncluded(selection, undefined), true);
+  assert.equal(pageData.vehicleBuildingIncluded(selection, 8), false);
+  assert.equal(pageData.vehicleBuildingIncluded(null, 8), true);
+  for (const raw of ["{", "{}", '"7"', '["7"]', "[-1]", "[1.5]", "[false]"]) {
+    assert.throws(() => pageData.parseVehicleBuildingSelection(raw));
+  }
+});
+
+test("vehicle views bundle filters in one dialog with active groups and visible storage errors", () => {
+  const props = {
+    result: { ok: true, data: [{ id: 1, caption: "Noord", vehicle_type: 1, building_id: 7, fms_show: 4 }] },
+    buildingsResult: { ok: true, data: [{ id: 7, caption: "Kazerne Noord", building_type: 0 }] },
+    gameVersion: "brandweer",
+    selection: { mode: "exclude", statuses: [1] },
+    buildingSelection: [7],
+    filterError: "Opslaan mislukt",
+    onSelectionChange() {}, onBuildingSelectionChange() {}, onShowDetails() {}, onBack() {},
+  };
+  for (const selectedType of [null, 1]) {
+    const markup = renderToStaticMarkup(dashboardPages.VehiclesSection({ ...props, selectedType }));
+    assert.match(markup, /aria-label="Instellingen voor voertuigen \(2 actief\)" aria-haspopup="dialog"><svg/);
+    assert.match(markup, /class="settings-active-count"[^>]*>2<\/span>/);
+    assert.equal((markup.match(/<dialog /g) ?? []).length, 1);
+    assert.match(markup, /<dialog [^>]*aria-labelledby="vehicle-filters-title"/);
+    assert.equal((markup.match(/<details class="vehicle-filter-group" name="vehicle-filters">/g) ?? []).length, 2);
+    assert.match(markup, /Status<span class="vehicle-filter-badge">Aangepast/);
+    assert.match(markup, /Standplaats<span class="vehicle-filter-badge">Aangepast/);
+    assert.equal((markup.match(/1 van 1 geselecteerd/g) ?? []).length, 2);
+    assert.match(markup, /<dialog [\s\S]*role="alert">Opslaan mislukt<\/div>[\s\S]*<\/dialog>/);
+    assert.doesNotMatch(markup, /vehicle-status-filter/);
+  }
+  const markup = renderToStaticMarkup(dashboardPages.VehiclesSection({
+    ...props, selectedType: null, selection: { mode: "exclude", statuses: [] }, buildingSelection: [],
+  }));
+  assert.match(markup, /Alle statussen/);
+  assert.match(markup, /0 van 1 geselecteerd/);
 });
 
 test("vehicle usage settings filter both chart views and survive reload", async () => {
@@ -227,6 +343,9 @@ test("vehicle usage settings filter both chart views and survive reload", async 
     assert.equal(prevented, true);
     assert.deepEqual(selections.pop(), [9999, null]);
     open();
+    const settingsMarkup = html();
+    assert.match(settingsMarkup, /<dialog [^>]*aria-labelledby="vehicle-usage-settings-title"/);
+    assert.equal((settingsMarkup.match(/<details class="vehicle-filter-group" name="vehicle-filters">/g) ?? []).length, 3);
     toggle("Ter Plaatse", false);
     let markup = html();
     assert.match(markup, /<circle/);
@@ -326,6 +445,9 @@ test("progress diagram settings persist and filter both views independently", as
     assert.match(markup, /<h2>Cellen<\/h2>/);
     assert.match(markup, /<h2>Scholen<\/h2>/);
     click(find(page(), (element) => element.props?.label === "Instellingen voor Progressdata"));
+    const settingsMarkup = html();
+    assert.match(settingsMarkup, /<dialog [^>]*aria-labelledby="progress-settings-title"/);
+    assert.equal((settingsMarkup.match(/<details class="vehicle-filter-group" name="vehicle-filters">/g) ?? []).length, 3);
     const hideEmptyControl = find(settings(), (element) => element.type === "label" &&
       actualReact.Children.toArray(element.props.children)[0]?.props.children === "Lege diagrammen verbergen");
     assert.equal(find(hideEmptyControl, (element) => element.type === "input").props.checked, false);
@@ -428,7 +550,6 @@ const reportInput = (data = null) => ({
   data, appInfo: { version: "2026.1031.1400", channel: "stable" },
   lastUpdated: null, updateStatus: { state: "idle" }, now: new Date("2026-10-31T12:00:00Z"),
 });
-const ok = (data) => ({ ok: true, data });
 const render = (component, props) => renderToStaticMarkup(createElement(component, props));
 
 test("the navigation starts expanded and has an accessible collapse control", () => {

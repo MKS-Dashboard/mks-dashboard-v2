@@ -21,6 +21,22 @@ export function vehicleStatusIncluded(selection: VehicleStatusSelection, status:
   return selection.statuses.includes(status) === (selection.mode === "include");
 }
 
+export type VehicleBuildingSelection = (number | null)[] | null;
+
+export function parseVehicleBuildingSelection(raw: string): VehicleBuildingSelection {
+  const value: unknown = JSON.parse(raw);
+  if (value === null) return null;
+  if (!Array.isArray(value) || !value.every((id: unknown) =>
+    id === null || typeof id === "number" && Number.isSafeInteger(id) && id >= 0)) {
+    throw new Error("Het opgeslagen standplaatsfilter is ongeldig.");
+  }
+  return [...new Set(value)];
+}
+
+export function vehicleBuildingIncluded(selection: VehicleBuildingSelection, buildingId: number | undefined): boolean {
+  return selection === null || selection.includes(buildingId ?? null);
+}
+
 export function read<T>(result: DashboardResourceResult, parse: (data: unknown) => T):
   { ok: true; value: T } | { ok: false; error: string } {
   if (!result.ok) return result;

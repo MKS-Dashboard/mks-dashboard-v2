@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { recordAppIssue } from "./error-report";
 import { DataTable } from "./AccountPages";
-import { read, vehicleStatusIncluded, type VehicleStatusSelection } from "./page-data";
+import { read, vehicleBuildingIncluded, vehicleStatusIncluded, type VehicleBuildingSelection, type VehicleStatusSelection } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
-  buildingOverview, capacityOverview, capacityStatus, equipmentTypeName, parseBuildings, parseEquipments, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
+  buildingOverview, buildingTypeName, capacityOverview, capacityStatus, equipmentTypeName, parseBuildings, parseEquipments, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
   type Building, type Capacity,
 } from "./dashboard-model";
 
@@ -42,51 +42,155 @@ type VehicleListProps = {
   result: DashboardResourceResult;
   vehicles?: ReturnType<typeof parseVehicleUsage>;
   statusFilter?: StatusFilter;
+  buildingFilter?: BuildingFilter;
+  filterError?: string;
 };
 
-function VehicleStatusFilter({ filter }: { filter: StatusFilter }) {
-  const active = filter.selection.mode === "include" || filter.selection.statuses.length > 0;
-  const menuRef = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    function closeOutside(event: PointerEvent) {
-      if (menuRef.current && event.target instanceof Node && !menuRef.current.contains(event.target)) {
-        menuRef.current.open = false;
-      }
-    }
-    document.addEventListener("pointerdown", closeOutside);
-    return () => document.removeEventListener("pointerdown", closeOutside);
-  }, []);
-  return <details className="vehicle-status-filter" ref={menuRef} onKeyDown={(event) => {
-    if (event.key === "Escape") {
-      event.currentTarget.open = false;
-      event.currentTarget.querySelector("summary")?.focus();
-    }
-  }}>
-    <summary className="button button-secondary">Filter op status{active ? " (actief)" : ""}</summary>
-    <div className="vehicle-status-menu">
-      {filter.statuses.length === 0 ? <p>Geen statussen beschikbaar.</p> : filter.statuses.map((status) =>
-        <label className="progress-setting" key={status ?? "unknown"}><span>{vehicleStatusLabel(status)}</span>
-          <input type="checkbox" className="settings-toggle" checked={vehicleStatusIncluded(filter.selection, status)}
-            onChange={(event) => filter.onChange(status, event.target.checked)} /></label>)}
-      {active && <button type="button" className="button button-secondary" onClick={() => {
-        filter.onReset();
-        menuRef.current?.querySelector("summary")?.focus();
-      }}>Alles tonen</button>}
+type BuildingFilter = {
+  options: { id: number | null; name: string; typeName: string }[];
+  selection: VehicleBuildingSelection;
+  error?: string;
+  onChange: (selection: VehicleBuildingSelection) => void;
+};
+
+function vehicleFilterDescription(statusFilter?: StatusFilter, buildingFilter?: BuildingFilter): string {
+  return [
+    statusFilter && (statusFilter.selection.mode === "include" || statusFilter.selection.statuses.length)
+      ? "met geselecteerde status" : "",
+    buildingFilter && buildingFilter.selection !== null ? "op geselecteerde standplaatsen" : "",
+  ].filter(Boolean).join(" ");
+}
+
+function SettingsGroup({ label, description, active, onReset, onClear, children }: {
+  label: string; description: string; active: boolean; onReset?: () => void; onClear?: () => void; children: ReactNode;
+}) {
+  return <details className="vehicle-filter-group" name="vehicle-filters">
+    <summary>
+      <span className="vehicle-filter-summary">
+        <span className="vehicle-filter-label">{label}{active && <span className="vehicle-filter-badge">Aangepast</span>}</span>
+        <span className="vehicle-filter-description">{description}</span>
+      </span>
+    </summary>
+    <div className="vehicle-filter-content" role="group" aria-label={label}>
+      {children}
+      {(onReset || onClear) && <div className="vehicle-filter-actions">
+        {onReset && <button type="button" className="button button-secondary" onClick={onReset}>Alles tonen</button>}
+        {onClear && <button type="button" className="button button-secondary" onClick={onClear}>Niets selecteren</button>}
+      </div>}
     </div>
   </details>;
 }
 
-export function VehiclesSection({ result, buildingsResult, selectedType, gameVersion, selection, onSelectionChange, onShowDetails, onBack }: {
+function SettingsDialog({ title, titleId, open, onClose, children }: {
+  title: string; titleId: string; open: boolean; onClose: () => void; children: ReactNode;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (open) dialogRef.current?.showModal();
+    else dialogRef.current?.close();
+  }, [open]);
+  return <dialog ref={dialogRef} className="modal-content vehicle-filters-dialog" aria-labelledby={titleId}
+    onClose={onClose}
+    onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.currentTarget.close();
+      }
+    }}
+    onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+    <div className="modal-header">
+      <h2 id={titleId}>{title}</h2>
+      <button type="button" className="modal-close" aria-label="Sluiten" autoFocus
+        onClick={() => dialogRef.current?.close()}>×</button>
+    </div>
+    <div className="modal-body">{children}</div>
+    <div className="modal-footer">
+      <button type="button" className="button-primary" onClick={() => dialogRef.current?.close()}>Sluiten</button>
+    </div>
+  </dialog>;
+}
+
+function VehicleFilters({ statusFilter, buildingFilter, filterError }: Pick<VehicleListProps, "statusFilter" | "buildingFilter" | "filterError">) {
+  const [open, setOpen] = useState(false);
+  const activeCount = Number(Boolean(statusFilter &&
+    (statusFilter.selection.mode === "include" || statusFilter.selection.statuses.length > 0))) +
+    Number(Boolean(buildingFilter && buildingFilter.selection !== null));
+  if (!statusFilter && !buildingFilter) return null;
+  return <>
+    <SettingsButton label="Instellingen voor voertuigen" activeCount={activeCount} onClick={() => setOpen(true)} />
+    <SettingsDialog title="Voertuigen filteren" titleId="vehicle-filters-title" open={open} onClose={() => setOpen(false)}>
+      <p>Wijzigingen worden direct toegepast en bewaard.</p>
+      {filterError && <Failure message={filterError} />}
+      {buildingFilter?.error && <Failure message={buildingFilter.error} />}
+      {statusFilter && <VehicleStatusFilter filter={statusFilter} />}
+      {buildingFilter && <VehicleBuildingFilter filter={buildingFilter} />}
+    </SettingsDialog>
+  </>;
+}
+
+function VehicleStatusFilter({ filter }: { filter: StatusFilter }) {
+  const active = filter.selection.mode === "include" || filter.selection.statuses.length > 0;
+  const selectedCount = filter.statuses.filter((status) => vehicleStatusIncluded(filter.selection, status)).length;
+  return <SettingsGroup label="Status"
+    description={active ? `${count(selectedCount)} van ${count(filter.statuses.length)} geselecteerd` : "Alle statussen"}
+    active={active} onReset={filter.onReset}>
+    <div className="vehicle-filter-options">
+      {filter.statuses.length === 0 ? <p>Geen statussen beschikbaar.</p> : filter.statuses.map((status) =>
+        <label className="progress-setting" key={status ?? "unknown"}><span>{vehicleStatusLabel(status)}</span>
+          <input type="checkbox" className="settings-toggle" checked={vehicleStatusIncluded(filter.selection, status)}
+            onChange={(event) => filter.onChange(status, event.target.checked)} /></label>)}
+    </div>
+  </SettingsGroup>;
+}
+
+function VehicleBuildingFilter({ filter }: { filter: BuildingFilter }) {
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLocaleLowerCase("nl");
+  const groups = new Map<string, BuildingFilter["options"]>();
+  for (const option of filter.options) {
+    if (!`${option.name} ${option.id ?? ""} ${option.typeName}`.toLocaleLowerCase("nl").includes(query)) continue;
+    const options = groups.get(option.typeName) ?? [];
+    options.push(option);
+    groups.set(option.typeName, options);
+  }
+  return <SettingsGroup label="Standplaats"
+    description={filter.selection === null ? "Alle standplaatsen" : `${count(filter.selection.length)} van ${count(filter.options.length)} geselecteerd`}
+    active={filter.selection !== null} onReset={() => filter.onChange(null)} onClear={() => filter.onChange([])}>
+    <input type="search" className="search-input vehicle-building-search" aria-label="Zoeken in standplaatsen"
+      placeholder="Zoek standplaats..." value={search} onChange={(event) => setSearch(event.target.value)} />
+    <div className="vehicle-filter-options">
+      {groups.size === 0 ? <p>Geen standplaatsen gevonden.</p> :
+        [...groups].sort(([a], [b]) => a.localeCompare(b, "nl")).map(([typeName, options]) =>
+          <details className="vehicle-building-type" key={typeName} open={Boolean(query)}>
+            <summary>{typeName} <span>({count(options.length)})</span></summary>
+            {options.map(({ id, name }) =>
+              <label className="progress-setting" key={id ?? "unknown"}><span>{name}</span>
+                <input type="checkbox" className="settings-toggle" checked={vehicleBuildingIncluded(filter.selection, id ?? undefined)}
+                  onChange={(event) => {
+                    const current = filter.selection ?? filter.options.map((option) => option.id);
+                    filter.onChange(event.target.checked ? [...current.filter((item) => item !== id), id] : current.filter((item) => item !== id));
+                  }} /></label>)}
+          </details>)}
+    </div>
+  </SettingsGroup>;
+}
+
+export function VehiclesSection({ result, buildingsResult, selectedType, gameVersion, selection, onSelectionChange,
+  buildingSelection, onBuildingSelectionChange, filterError, onShowDetails, onBack }: {
   result: DashboardResourceResult;
   buildingsResult: DashboardResourceResult;
   selectedType: number | null;
   gameVersion: "brandweer" | "politie";
   selection: VehicleStatusSelection;
   onSelectionChange: (selection: VehicleStatusSelection) => void;
+  buildingSelection: VehicleBuildingSelection;
+  onBuildingSelectionChange: (selection: VehicleBuildingSelection) => void;
+  filterError?: string;
   onShowDetails: (id: number) => void;
   onBack: () => void;
 }) {
   const parsed = read(result, parseVehicleUsage);
+  const buildings = read(buildingsResult, parseBuildings);
   if (!parsed.ok) return <Failure message={parsed.error} />;
   const statuses = [...new Set(parsed.value.map((vehicle) => vehicle.status))]
     .sort((a, b) => a === null ? 1 : b === null ? -1 : a - b);
@@ -100,19 +204,38 @@ export function VehiclesSection({ result, buildingsResult, selectedType, gameVer
     },
     onReset: () => onSelectionChange({ mode: "exclude", statuses: [] }),
   };
+  const buildingOptions = new Map<number | null, BuildingFilter["options"][number]>(buildings.ok ? buildings.value.flatMap((building) =>
+    building.id === undefined ? [] : [[building.id, {
+      id: building.id, name: building.name || `Gebouw ${building.id}`, typeName: buildingTypeName(building),
+    }] as const]) : []);
+  for (const id of [...parsed.value.map((vehicle) => vehicle.buildingId ?? null), ...(buildingSelection ?? [])]) {
+    if (!buildingOptions.has(id)) buildingOptions.set(id, {
+      id, name: id === null ? "Standplaats onbekend" : `Gebouw ${id} (naam onbekend)`, typeName: "Gebouwtype onbekend",
+    });
+  }
+  const buildingFilter: BuildingFilter = {
+    options: [...buildingOptions.values()]
+      .sort((a, b) => a.id === null ? 1 : b.id === null ? -1 : a.name.localeCompare(b.name, "nl", { numeric: true })),
+    selection: buildingSelection,
+    error: buildings.ok ? undefined : `Gebouwlocaties konden niet worden geladen: ${buildings.error}`,
+    onChange: onBuildingSelectionChange,
+  };
   return selectedType === null
-    ? <VehiclesPage result={result} vehicles={parsed.value} statusFilter={statusFilter} onShowDetails={onShowDetails} />
-    : <VehicleDetailsPage result={result} vehicles={parsed.value} statusFilter={statusFilter}
+    ? <VehiclesPage result={result} vehicles={parsed.value} statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} onShowDetails={onShowDetails} />
+    : <VehicleDetailsPage result={result} vehicles={parsed.value} statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError}
         buildingsResult={buildingsResult} vehicleTypeId={selectedType} gameVersion={gameVersion} onBack={onBack} />;
 }
 
-export function VehiclesPage({ result, vehicles, statusFilter, onShowDetails }: VehicleListProps & {
+export function VehiclesPage({ result, vehicles, statusFilter, buildingFilter, filterError, onShowDetails }: VehicleListProps & {
   onShowDetails?: (vehicleTypeId: number) => void;
 }) {
   const [search, setSearch] = useState("");
   const parsed = vehicles ? { ok: true as const, value: vehicles } : read(result, parseVehicleUsage);
   if (!parsed.ok) return <Failure message={parsed.error} />;
-  const overview = vehicleOverview(parsed.value.filter((vehicle) => !statusFilter || vehicleStatusIncluded(statusFilter.selection, vehicle.status)));
+  const overview = vehicleOverview(parsed.value.filter((vehicle) =>
+    (!statusFilter || vehicleStatusIncluded(statusFilter.selection, vehicle.status)) &&
+    (!buildingFilter || vehicleBuildingIncluded(buildingFilter.selection, vehicle.buildingId))));
+  const filterDescription = vehicleFilterDescription(statusFilter, buildingFilter);
   const matches = (name: string, description = "") =>
     `${name} ${description}`.toLocaleLowerCase("nl").includes(search.trim().toLocaleLowerCase("nl"));
   const sections = overview.categories.map((category) => ({
@@ -125,13 +248,14 @@ export function VehiclesPage({ result, vehicles, statusFilter, onShowDetails }: 
   return (
     <div className="report-page">
       <div className="section-heading">
-        <div><h2>Je hebt {count(overview.total)} voertuigen {statusFilter && (statusFilter.selection.mode === "include" || statusFilter.selection.statuses.length) ? "met geselecteerde status" : "in totaal"}.</h2><p>Aantallen per hulpdienst, voertuigtype en groep.</p></div>
+        <div><h2>Je hebt {count(overview.total)} voertuigen {filterDescription || "in totaal"}.</h2><p>Aantallen per hulpdienst, voertuigtype en groep.</p></div>
         <div className="vehicle-list-controls">
           <input className="search-input" type="search" aria-label="Zoeken in voertuigen" placeholder="Zoek type of groep..."
             value={search} onChange={(event) => setSearch(event.target.value)} />
-          {statusFilter && <VehicleStatusFilter filter={statusFilter} />}
+          <VehicleFilters statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} />
         </div>
       </div>
+      {buildingFilter?.error && <Failure message={buildingFilter.error} />}
       {sections.map((category) => <div className="report-category" key={category.category}>
         <Table title={`${category.name} (${count(category.total)})`}
           tone={category.tone} headers={["Afkorting", "Omschrijving", "Aantal", ""]}
@@ -178,11 +302,13 @@ const vehicleStatusNames: Record<number, string> = {
 const vehicleStatusLabel = (status: number | null) =>
   status === null ? "Status onbekend" : vehicleStatusNames[status] ?? `Status ${status}`;
 
-function SettingsButton({ label, onClick }: { label: string; onClick: () => void }) {
-  return <button type="button" className="settings-button" title="Instellingen" onClick={onClick} aria-label={label}>
+function SettingsButton({ label, onClick, activeCount = 0 }: { label: string; onClick: () => void; activeCount?: number }) {
+  const description = `${label}${activeCount > 0 ? ` (${activeCount} actief)` : ""}`;
+  return <button type="button" className="settings-button" title={description} onClick={onClick} aria-label={description} aria-haspopup="dialog">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 1 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
     </svg>
+    {activeCount > 0 && <span className="settings-active-count" aria-hidden="true">{activeCount}</span>}
   </button>;
 }
 
@@ -199,38 +325,40 @@ function VehicleUsageSettingsModal({ settings, types, onChange, error, onClose }
     .sort((a, b) => a === null ? 1 : b === null ? -1 : a - b);
   const toggle = <T,>(hidden: T[], value: T, shown: boolean): T[] =>
     shown ? hidden.filter((item) => item !== value) : [...hidden, value];
-  return <div className="modal-overlay" onClick={onClose}>
-    <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="vehicle-usage-settings-title"
-      onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
-      <div className="modal-header">
-        <h2 id="vehicle-usage-settings-title">Instellingen voertuiggebruik</h2>
-        <button type="button" className="modal-close" onClick={onClose} aria-label="Sluiten" autoFocus>×</button>
+  return <SettingsDialog title="Instellingen voertuiggebruik" titleId="vehicle-usage-settings-title" open onClose={onClose}>
+    <p>Kies welke hulpdiensten, statussen en voertuigtypen worden weergegeven.</p>
+    {error && <Failure message={error} />}
+    <SettingsGroup label="Hulpdiensten" active={settings.hiddenCategories.length > 0}
+      description={`${count(categories.filter((category) => !settings.hiddenCategories.includes(category)).length)} van ${count(categories.length)} geselecteerd`}
+      onReset={() => onChange({ ...settings, hiddenCategories: [] })}>
+      <div className="vehicle-filter-options">
+        {categories.map((category) => <label className="progress-setting" key={category}><span>{category}</span>
+          <input type="checkbox" className="settings-toggle" checked={!settings.hiddenCategories.includes(category)}
+            onChange={(event) => onChange({ ...settings, hiddenCategories: toggle(settings.hiddenCategories, category, event.target.checked) })} /></label>)}
       </div>
-      <div className="modal-body">
-        <p>Kies welke hulpdiensten, statussen en voertuigtypen worden weergegeven.</p>
-        {error && <Failure message={error} />}
-        <details className="vehicle-settings-group" open><summary>Hulpdiensten</summary>
-          {categories.map((category) => <label className="progress-setting" key={category}><span>{category}</span>
-            <input type="checkbox" className="settings-toggle" checked={!settings.hiddenCategories.includes(category)}
-              onChange={(event) => onChange({ ...settings, hiddenCategories: toggle(settings.hiddenCategories, category, event.target.checked) })} /></label>)}
-        </details>
-        <details className="vehicle-settings-group"><summary>Statussen</summary>
-          {statuses.map((status) => <label className="progress-setting" key={status ?? "unknown"}><span>{vehicleStatusLabel(status)}</span>
-            <input type="checkbox" className="settings-toggle" checked={!settings.hiddenStatuses.includes(status)}
-              onChange={(event) => onChange({ ...settings, hiddenStatuses: toggle(settings.hiddenStatuses, status, event.target.checked) })} /></label>)}
-        </details>
-        <details className="vehicle-settings-group"><summary>Voertuigtypen</summary>
-          <input className="search-input vehicle-settings-search" type="search" aria-label="Zoeken in voertuigtypen"
-            placeholder="Zoek voertuigtype..." value={typeSearch} onChange={(event) => setTypeSearch(event.target.value)} />
-          {types.filter((type) => type.name.toLocaleLowerCase("nl").includes(typeSearch.trim().toLocaleLowerCase("nl"))).map((type) =>
-            <label className="progress-setting" key={type.id}><span>{type.name}</span>
-              <input type="checkbox" className="settings-toggle" checked={!settings.hiddenTypes.includes(type.id)}
-                onChange={(event) => onChange({ ...settings, hiddenTypes: toggle(settings.hiddenTypes, type.id, event.target.checked) })} /></label>)}
-        </details>
+    </SettingsGroup>
+    <SettingsGroup label="Statussen" active={settings.hiddenStatuses.length > 0}
+      description={`${count(statuses.filter((status) => !settings.hiddenStatuses.includes(status)).length)} van ${count(statuses.length)} geselecteerd`}
+      onReset={() => onChange({ ...settings, hiddenStatuses: [] })}>
+      <div className="vehicle-filter-options">
+        {statuses.map((status) => <label className="progress-setting" key={status ?? "unknown"}><span>{vehicleStatusLabel(status)}</span>
+          <input type="checkbox" className="settings-toggle" checked={!settings.hiddenStatuses.includes(status)}
+            onChange={(event) => onChange({ ...settings, hiddenStatuses: toggle(settings.hiddenStatuses, status, event.target.checked) })} /></label>)}
       </div>
-      <div className="modal-footer"><button type="button" onClick={onClose} className="button-primary">Sluiten</button></div>
-    </div>
-  </div>;
+    </SettingsGroup>
+    <SettingsGroup label="Voertuigtypen" active={settings.hiddenTypes.length > 0}
+      description={`${count(types.filter((type) => !settings.hiddenTypes.includes(type.id)).length)} van ${count(types.length)} geselecteerd`}
+      onReset={() => onChange({ ...settings, hiddenTypes: [] })}>
+      <input className="search-input vehicle-settings-search" type="search" aria-label="Zoeken in voertuigtypen"
+        placeholder="Zoek voertuigtype..." value={typeSearch} onChange={(event) => setTypeSearch(event.target.value)} />
+      <div className="vehicle-filter-options">
+        {types.filter((type) => type.name.toLocaleLowerCase("nl").includes(typeSearch.trim().toLocaleLowerCase("nl"))).map((type) =>
+          <label className="progress-setting" key={type.id}><span>{type.name}</span>
+            <input type="checkbox" className="settings-toggle" checked={!settings.hiddenTypes.includes(type.id)}
+              onChange={(event) => onChange({ ...settings, hiddenTypes: toggle(settings.hiddenTypes, type.id, event.target.checked) })} /></label>)}
+      </div>
+    </SettingsGroup>
+  </SettingsDialog>;
 }
 
 export function VehicleUsagePage({ result, onSelectStatus }: {
@@ -292,7 +420,8 @@ export function VehicleUsagePage({ result, onSelectStatus }: {
             <button type="button" aria-pressed={!settings.compact} onClick={() => changeSettings({ ...settings, compact: false })}>Normaal</button>
             <button type="button" aria-pressed={settings.compact} onClick={() => changeSettings({ ...settings, compact: true })}>Compact</button>
           </div>
-          <SettingsButton label="Instellingen voor voertuiggebruik" onClick={() => setShowSettings(true)} />
+          <SettingsButton label="Instellingen voor voertuiggebruik" onClick={() => setShowSettings(true)}
+            activeCount={[settings.hiddenCategories, settings.hiddenStatuses, settings.hiddenTypes].filter((items) => items.length > 0).length} />
         </div>
       </div>
     </div>
@@ -346,7 +475,7 @@ export function VehicleUsagePage({ result, onSelectStatus }: {
   </div>;
 }
 
-export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter, buildingsResult, vehicleTypeId, gameVersion = "brandweer", onBack }: VehicleListProps & {
+export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter, buildingFilter, filterError, buildingsResult, vehicleTypeId, gameVersion = "brandweer", onBack }: VehicleListProps & {
   buildingsResult: DashboardResourceResult;
   vehicleTypeId: number;
   gameVersion?: "brandweer" | "politie";
@@ -357,7 +486,10 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
   
   if (!parsed.ok) return <Failure message={parsed.error} />;
   
-  const vehicles = parsed.value.filter((v) => v.type === vehicleTypeId && (!statusFilter || vehicleStatusIncluded(statusFilter.selection, v.status)));
+  const vehicles = parsed.value.filter((v) => v.type === vehicleTypeId &&
+    (!statusFilter || vehicleStatusIncluded(statusFilter.selection, v.status)) &&
+    (!buildingFilter || vehicleBuildingIncluded(buildingFilter.selection, v.buildingId)));
+  const filterDescription = vehicleFilterDescription(statusFilter, buildingFilter);
   const vehicleInfo = getVehicleTypeInfo(vehicleTypeId);
   
   const buildingMap = new Map<number, string>();
@@ -380,10 +512,10 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
       <div className="section-heading">
         <div>
           <h2>{vehicleInfo?.name || `Voertuigen van type ${vehicleTypeId}`}</h2>
-          <p>Je hebt {count(vehicles.length)} voertuigen van dit type{statusFilter && (statusFilter.selection.mode === "include" || statusFilter.selection.statuses.length) ? " met geselecteerde status" : ""}.</p>
+          <p>Je hebt {count(vehicles.length)} voertuigen van dit type{filterDescription ? ` ${filterDescription}` : ""}.</p>
         </div>
         <div className="vehicle-list-controls">
-          {statusFilter && <VehicleStatusFilter filter={statusFilter} />}
+          <VehicleFilters statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} />
           {onBack && <button className="back-button" onClick={onBack}>Terug naar overzicht</button>}
         </div>
       </div>
@@ -527,47 +659,35 @@ function ProgressSettingsModal({ includes, onChange, error, onClose }: {
   error: string;
   onClose: () => void;
 }) {
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="progress-settings-title" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2 id="progress-settings-title">Instellingen Progressdata</h2>
-          <button className="modal-close" onClick={onClose} aria-label="Sluiten">×</button>
-        </div>
-        <div className="modal-body">
-          <p>Kies welke diagrammen worden weergegeven.</p>
-          {error && <Failure message={error} />}
-          <div className="settings-section">
-            <label className="progress-setting"><span>Lege diagrammen verbergen</span>
-              <input className="settings-toggle" type="checkbox" checked={includes.hideEmpty}
-                onChange={(event) => onChange("hideEmpty", event.target.checked)} /></label>
-            <p className="setting-description">Verbergt diagrammen zonder capaciteit en bezetting.</p>
-          </div>
-          <div className="settings-section">
-            <h3>Resourcegebruik</h3>
-            <label className="progress-setting"><span>Ziekenhuisbedden</span>
-              <input className="settings-toggle" type="checkbox" checked={includes.beds}
-                onChange={(event) => onChange("beds", event.target.checked)} /></label>
-            <label className="progress-setting"><span>Cellen</span>
-              <input className="settings-toggle" type="checkbox" checked={includes.cells}
-                onChange={(event) => onChange("cells", event.target.checked)} /></label>
-          </div>
-          <div className="settings-section">
-            <h3>Scholen</h3>
-            <label className="progress-setting"><span>Eigen</span>
-              <input className="settings-toggle" type="checkbox" checked={includes.ownSchools}
-                onChange={(event) => onChange("ownSchools", event.target.checked)} /></label>
-            <label className="progress-setting"><span>Team</span>
-              <input className="settings-toggle" type="checkbox" checked={includes.teamSchools}
-                onChange={(event) => onChange("teamSchools", event.target.checked)} /></label>
-          </div>
-        </div>
-        <div className="modal-footer">
-          <button onClick={onClose} className="button-primary">Sluiten</button>
-        </div>
-      </div>
-    </div>
-  );
+  return <SettingsDialog title="Instellingen Progressdata" titleId="progress-settings-title" open onClose={onClose}>
+    <p>Kies welke diagrammen worden weergegeven.</p>
+    {error && <Failure message={error} />}
+    <SettingsGroup label="Weergave" active={includes.hideEmpty}
+      description={includes.hideEmpty ? "Lege diagrammen verborgen" : "Alle diagrammen"}>
+      <label className="progress-setting"><span>Lege diagrammen verbergen</span>
+        <input className="settings-toggle" type="checkbox" checked={includes.hideEmpty}
+          onChange={(event) => onChange("hideEmpty", event.target.checked)} /></label>
+      <p className="setting-description">Verbergt diagrammen zonder capaciteit en bezetting.</p>
+    </SettingsGroup>
+    <SettingsGroup label="Resourcegebruik" active={!includes.beds || !includes.cells}
+      description={`${Number(includes.beds) + Number(includes.cells)} van 2 geselecteerd`}>
+      <label className="progress-setting"><span>Ziekenhuisbedden</span>
+        <input className="settings-toggle" type="checkbox" checked={includes.beds}
+          onChange={(event) => onChange("beds", event.target.checked)} /></label>
+      <label className="progress-setting"><span>Cellen</span>
+        <input className="settings-toggle" type="checkbox" checked={includes.cells}
+          onChange={(event) => onChange("cells", event.target.checked)} /></label>
+    </SettingsGroup>
+    <SettingsGroup label="Scholen" active={!includes.ownSchools || !includes.teamSchools}
+      description={`${Number(includes.ownSchools) + Number(includes.teamSchools)} van 2 geselecteerd`}>
+      <label className="progress-setting"><span>Eigen</span>
+        <input className="settings-toggle" type="checkbox" checked={includes.ownSchools}
+          onChange={(event) => onChange("ownSchools", event.target.checked)} /></label>
+      <label className="progress-setting"><span>Team</span>
+        <input className="settings-toggle" type="checkbox" checked={includes.teamSchools}
+          onChange={(event) => onChange("teamSchools", event.target.checked)} /></label>
+    </SettingsGroup>
+  </SettingsDialog>;
 }
 
 export function ProgressPage({ data }: { data: DashboardData }) {
@@ -654,7 +774,8 @@ export function ProgressPage({ data }: { data: DashboardData }) {
           <button type="button" aria-pressed={!compact} onClick={() => changeView(false)}>Normaal</button>
           <button type="button" aria-pressed={compact} onClick={() => changeView(true)}>Compact</button>
         </div>
-        <SettingsButton label="Instellingen voor Progressdata" onClick={() => setShowSettings(true)} />
+        <SettingsButton label="Instellingen voor Progressdata" onClick={() => setShowSettings(true)}
+          activeCount={[includes.hideEmpty, !includes.beds || !includes.cells, !includes.ownSchools || !includes.teamSchools].filter(Boolean).length} />
       </div>
       {viewError && <Failure message={viewError} />}
     </div>

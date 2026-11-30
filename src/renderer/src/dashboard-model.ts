@@ -245,12 +245,21 @@ export function vehicleOverview(vehicles: Vehicle[]) {
   };
 }
 
+function normalizedBuildingType(building: Pick<Building, "type" | "small">): number {
+  return building.small
+    ? catalog.buildings.find((type) => type.id === building.type)?.smallId ?? building.type
+    : building.type;
+}
+
+export function buildingTypeName(building: Pick<Building, "type" | "small">): string {
+  const typeId = normalizedBuildingType(building);
+  return catalog.buildings.find((type) => type.id === typeId)?.name ?? `Onbekend gebouwtype ${typeId}`;
+}
+
 export function buildingOverview(buildings: Building[]) {
   const normalized = buildings.map((building) => ({
     ...building,
-    type: building.small
-      ? catalog.buildings.find((type) => type.id === building.type)?.smallId ?? building.type
-      : building.type,
+    type: normalizedBuildingType(building),
   }));
   const types = catalog.buildings.map((type) => {
     const matching = normalized.filter((building) => building.type === type.id);
