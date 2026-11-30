@@ -6,20 +6,20 @@ Genegeerde en lokale buildbestanden staan niet in dit overzicht.
 
 ## Broncodetelling
 
-**12.712 niet-lege regels** in 62 bestanden, inclusief commentaar.
+**14.433 niet-lege regels** in 63 bestanden, inclusief commentaar.
 
 | Extensie | Bestanden | Niet-lege regels |
 | --- | ---: | ---: |
 | `.cjs` | 1 | 45 |
 | `.cs` | 2 | 224 |
-| `.css` | 1 | 1.663 |
+| `.css` | 1 | 1.852 |
 | `.html` | 1 | 16 |
 | `.json` | 13 | 4.444 |
-| `.mjs` | 16 | 2.478 |
+| `.mjs` | 16 | 3.252 |
 | `.nsh` | 1 | 73 |
 | `.ps1` | 2 | 125 |
-| `.ts` | 17 | 1.363 |
-| `.tsx` | 8 | 2.281 |
+| `.ts` | 17 | 1.444 |
+| `.tsx` | 9 | 2.958 |
 
 ## Bestandsboom
 
@@ -99,6 +99,7 @@ Genegeerde en lokale buildbestanden staan niet in dit overzicht.
 │   │   │   ├── 🟢 RawResponsesPage.tsx
 │   │   │   ├── 🟢 dashboard-model.ts
 │   │   │   ├── 🟢 error-report.ts
+│   │   │   ├── 🟢 favorites.tsx
 │   │   │   ├── 🟢 infoblocks.ts
 │   │   │   ├── 🟢 main.tsx
 │   │   │   ├── 🟢 navigation.ts
@@ -126,7 +127,7 @@ Genegeerde en lokale buildbestanden staan niet in dit overzicht.
 
 ## Niet meegetelde bestanden
 
-**6.903 niet-lege regels** in 22 bestanden.
+**6.917 niet-lege regels** in 22 bestanden.
 3 binaire of niet-tekstbestanden tellen mee als bestand, maar niet voor de regels. Symbolische koppelingen worden ook als niet-tekst behandeld.
 De tekstregels omvatten ook dit overzicht en tellen niet mee in de broncodetelling.
 
@@ -135,6 +136,6 @@ De tekstregels omvatten ook dit overzicht en tellen niet mee in de broncodetelli
 | `(zonder extensie)` | 1 | 6 | 0 |
 | `.exe` | 2 | 0 | 2 |
 | `.json` | 6 | 6.108 | 0 |
-| `.md` | 3 | 318 | 0 |
+| `.md` | 3 | 332 | 0 |
 | `.png` | 1 | 0 | 1 |
 | `.yml` | 9 | 471 | 0 |
