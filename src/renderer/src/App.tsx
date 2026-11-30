@@ -10,8 +10,10 @@ import { infoblocksAllowed, isInfoblockPage } from "./infoblocks";
 import { RawResponsesPage } from "./RawResponsesPage";
 import { ErrorReportPanel } from "./ErrorReportPanel";
 import { EquipmentsPage } from "./EquipmentsPage";
+import { FavoriteButton, favoriteKey, useFavorites, type Favorite } from "./favorites";
+import { parseBuildings } from "./dashboard-model";
 import { clearReportIssues, recordAppIssue } from "./error-report";
-import { extraPages, navigationGroups, navigationPages, pageAllowed, type PageKey } from "./navigation";
+import { navigationGroups, navigationPages, pageAllowed, pageLabel, type PageKey } from "./navigation";
 import {
   dashboardResources,
   type AppInfo,
@@ -274,6 +276,12 @@ function App() {
   const [vehicleBuildingError, setVehicleBuildingError] = useState("");
   const [selectedEquipmentType, setSelectedEquipmentType] = useState<string | null>(null);
   const [gameVersion, setGameVersion] = useState<"brandweer" | "politie">("brandweer");
+  const gameVersionRef = useRef(gameVersion);
+  const [dataGameVersion, setDataGameVersion] = useState<"brandweer" | "politie" | null>(null);
+  const [selectedBuildingId, setSelectedBuildingId] = useState<number | null>(null);
+  const { favorites, error: favoritesError, ready: favoritesReady, toggle: toggleFavorite,
+    enabled: favoritesEnabled, changeEnabled: changeFavoritesEnabled,
+    settingError: favoritesSettingError, settingsReady: favoritesSettingsReady } = useFavorites();
   const sessionStatus = data ? dashboardSessionStatus(data) : "unverified";
   const sessionInvalid = sessionStatus === "invalid";
 
@@ -358,6 +366,7 @@ function App() {
       setRefreshDraft(String(minutes));
       setAutoRefresh(enabled !== "false");
       if (version === "politie" || version === "brandweer") {
+        gameVersionRef.current = version;
         setGameVersion(version);
       }
       setRefreshSettingsLoaded(true);
@@ -391,7 +400,9 @@ function App() {
   function changeGameVersion(version: "brandweer" | "politie"): void {
     try {
       localStorage.setItem("mks-game-version", version);
+      gameVersionRef.current = version;
       setGameVersion(version);
+      setSelectedBuildingId(null);
     } catch (cause) {
       setRefreshSettingError(cause instanceof Error ? cause.message : "De spelversie kon niet worden opgeslagen.");
     }
@@ -484,8 +495,10 @@ function App() {
     setLoading(true);
     setError("");
     try {
+      const sourceVersion = gameVersionRef.current;
       const result = await window.mksDashboard.loadDashboard();
       setData(result);
+      setDataGameVersion(sourceVersion);
       setLastUpdated(new Date());
       const status = dashboardSessionStatus(result);
       const sessionAccepted = status === "valid";
@@ -574,6 +587,7 @@ function App() {
       setSessionDraft("");
       setData(null);
       setSelectedEquipmentType(null);
+      setSelectedBuildingId(null);
       clearReportIssues();
       setLastUpdated(null);
       setShowSessionForm(true);
@@ -608,8 +622,29 @@ function App() {
   const activeResource = page === "overview"
     ? null
     : dashboardResources.find((resource) => resource.key === page);
-  const selectedLabel = page === "about" ? "Over de app" : page === "settings" ? "Instellingen" : page === "rawResponses" ? "Raw API-responses" :
-    extraPages.find((item) => item.key === page)?.label ?? activeResource?.label ?? "Overzicht";
+  const selectedLabel = pageLabel(page);
+  const currentPageFavorite: Favorite = { kind: "page", page };
+  const pageIsFavorite = favorites.some((favorite) => favoriteKey(favorite) === favoriteKey(currentPageFavorite));
+  const favoriteBuildingIds = favorites.flatMap((favorite) =>
+    favorite.kind === "building" && favorite.gameVersion === gameVersion ? [favorite.id] : []);
+  const visibleFavorites = favorites.filter((favorite) => favorite.kind === "page" ? allowed(favorite.page)
+    : signedIn && favorite.gameVersion === gameVersion);
+  const favoriteBuildings = data && dataGameVersion === gameVersion ? read(data.buildings, parseBuildings) : null;
+  function openFavorite(favorite: Favorite) {
+    if (favorite.kind === "building") {
+      if (dataGameVersion !== favorite.gameVersion) {
+        setError("Vernieuw eerst de gegevens voor de gekozen spelversie om gebouwfavorieten te openen.");
+        return;
+      }
+      setSelectedBuildingId(favorite.id);
+      setPage("buildingLocations");
+    } else {
+      if (favorite.page === "buildingLocations") setSelectedBuildingId(null);
+      if (favorite.page === "vehicles") setSelectedVehicleTypeId(null);
+      if (favorite.page === "equipments") setSelectedEquipmentType(null);
+      setPage(favorite.page);
+    }
+  }
   const publicPage = isInfoblockPage(page);
   const username = hasSessionId ? accountUsername(data?.credits) : null;
   const userMenuLabel = username ?? (checkingSession ? "Account laden..." : hasSessionId ? "Naam niet beschikbaar" : "Niet aangemeld");
@@ -618,7 +653,10 @@ function App() {
     const resource = dashboardResources.find((entry) => entry.key === item.key);
     return (
       <button className={`nav-item ${page === item.key ? "active" : ""}`} key={item.key}
-        title={item.label} onClick={() => setPage(item.key)}>
+        title={item.label} onClick={() => {
+          if (item.key === "buildingLocations") setSelectedBuildingId(null);
+          setPage(item.key);
+        }}>
         <span className="nav-icon" aria-hidden="true">{item.label.slice(0, 1)}</span><span className="nav-label">{item.label}</span>
         {resource && data?.[resource.key]?.ok && !["credits", "allianceInfo", "pointsOfInterest"].includes(resource.key) &&
           <span className="nav-count">{resourceCount(data, resource.key)}</span>}
@@ -663,6 +701,22 @@ function App() {
           </div>
         </div>
 
+        {favoritesEnabled && <><div className="nav-heading">FAVORIETEN</div>
+        <nav aria-label="Favorieten" className="favorites-nav">
+          {visibleFavorites.length === 0 && <p className="favorites-empty">Gebruik de ster om favorieten toe te voegen.</p>}
+          {visibleFavorites.map((favorite) => {
+            const name = favorite.kind === "page" ? pageLabel(favorite.page) :
+              (favoriteBuildings?.ok ? favoriteBuildings.value.find((building) => building.id === favorite.id)?.name : undefined) || favorite.name;
+            const active = favorite.kind === "page" ? page === favorite.page :
+              page === "buildingLocations" && selectedBuildingId === favorite.id;
+            return <div className="favorite-nav-row" key={favoriteKey(favorite)}>
+              <button type="button" className={`nav-item ${active ? "active" : ""}`} title={name} onClick={() => openFavorite(favorite)}>
+                <span className="nav-icon" aria-hidden="true">{name.slice(0, 1)}</span><span className="nav-label">{name}</span>
+              </button>
+              <FavoriteButton name={name} selected onClick={() => toggleFavorite(favorite)} />
+            </div>;
+          })}
+        </nav></>}
         <div className="nav-heading">DASHBOARD</div>
         <nav aria-label="Hoofdnavigatie">
           <button className={`nav-item ${page === "overview" ? "active" : ""}`} title="Overzicht" onClick={() => setPage("overview")}>
@@ -720,6 +774,8 @@ function App() {
               <div className="eyebrow">MELDKAMERSPEL</div>
               <h1>{selectedLabel}</h1>
             </div>
+            {favoritesEnabled && <FavoriteButton name={selectedLabel} selected={pageIsFavorite} disabled={!favoritesReady}
+              onClick={() => toggleFavorite(currentPageFavorite)} />}
           </div>
           <div className="topbar-actions">
             {["available", "downloaded"].includes(updateStatus.state) && (
@@ -780,6 +836,8 @@ function App() {
 
         <section className="content">
           {error && <div className="notice notice-error" role="alert">{error}</div>}
+          {favoritesError && (favoritesEnabled || page === "settings") && <div className="notice notice-error" role="alert">{favoritesError}</div>}
+          {favoritesSettingError && <div className="notice notice-error" role="alert">{favoritesSettingError}</div>}
           {vehicleStatusError && (page === "vehicles" || page === "vehicleUsage" || page === "buildingLocations") &&
             <div className="notice notice-error" role="alert">{vehicleStatusError}</div>}
           {vehicleBuildingError && (page === "vehicles" || page === "vehicleUsage" || page === "buildingLocations") &&
@@ -839,6 +897,17 @@ function App() {
                   <option value="brandweer">Brandweer (meldkamerspel.com)</option>
                   <option value="politie">Politie (politie.meldkamerspel.com)</option>
                 </select>
+              </div>
+              <div className="settings-option">
+                <div className="settings-option-copy">
+                  <div className="settings-option-title">
+                    <label htmlFor="favorites-enabled-toggle">Favorieten inschakelen</label>
+                  </div>
+                  <p id="favorites-enabled-description">Toon favorieten in het zijmenu en sterren bij pagina's en gebouwen. Je opgeslagen favorieten blijven bewaard als je dit uitzet.</p>
+                </div>
+                <input id="favorites-enabled-toggle" className="settings-toggle" type="checkbox" checked={favoritesEnabled}
+                  aria-describedby="favorites-enabled-description" disabled={!favoritesSettingsReady}
+                  onChange={(event) => changeFavoritesEnabled(event.target.checked)} />
               </div>
               {(appInfo?.channel === "dev" || appInfo?.channel === "test") && <div className="settings-option">
                 <div className="settings-option-copy">
@@ -977,6 +1046,19 @@ function App() {
           {page === "buildings" && data && <BuildingsPage result={data.buildings} />}
           {page === "buildingLocations" && data && <BuildingLocationsPage result={data.buildings}
             vehiclesResult={data.vehicles} equipmentsResult={data.equipments} gameVersion={gameVersion}
+            selectedBuildingId={selectedBuildingId} onSelectBuilding={setSelectedBuildingId}
+            favoriteBuildingIds={favoriteBuildingIds}
+            onToggleFavorite={favoritesEnabled && favoritesReady ? (building) => {
+              if (dataGameVersion !== gameVersion) {
+                setError("Vernieuw eerst de gegevens voor de gekozen spelversie om gebouwfavorieten op te slaan.");
+                return;
+              }
+              if (building.id === undefined) {
+                setError("Dit gebouw heeft geen ID en kan niet als favoriet worden opgeslagen.");
+                return;
+              }
+              toggleFavorite({ kind: "building", id: building.id, gameVersion, name: building.name || `Gebouw ${building.id}` });
+            } : undefined}
             onShowVehicleDetails={(type) => {
               if (!changeVehicleBuildingSelection(null)) return;
               if (!changeVehicleStatusSelection({ mode: "exclude", statuses: [] })) return;

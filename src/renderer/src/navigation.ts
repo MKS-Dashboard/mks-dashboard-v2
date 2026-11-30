@@ -38,3 +38,10 @@ export function pageAllowed(page: PageKey, signedIn: boolean, channel: AppInfo["
 }
 
 export const navigationPages = [...dashboardResources, ...extraPages];
+
+export function pageLabel(page: PageKey): string {
+  if (page === "settings") return "Instellingen";
+  if (page === "about") return "Over de app";
+  if (page === "rawResponses") return "Raw API-responses";
+  return navigationPages.find((item) => item.key === page)?.label ?? "Overzicht";
+}

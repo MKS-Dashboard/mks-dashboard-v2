@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { recordAppIssue } from "./error-report";
 import { DataTable } from "./AccountPages";
+import { FavoriteButton } from "./favorites";
 import { read, vehicleBuildingIncluded, vehicleStatusIncluded, type VehicleBuildingSelection, type VehicleStatusSelection } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
@@ -537,7 +538,7 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
 }
 
 export function BuildingInventoryPage({ building, vehiclesResult, equipmentsResult, gameVersion = "brandweer",
-  onShowVehicleDetails, onShowEquipmentDetails, onBack }: {
+  onShowVehicleDetails, onShowEquipmentDetails, onBack, favorite = false, onToggleFavorite }: {
   building: Building;
   vehiclesResult: DashboardResourceResult;
   equipmentsResult: DashboardResourceResult;
@@ -545,6 +546,8 @@ export function BuildingInventoryPage({ building, vehiclesResult, equipmentsResu
   onShowVehicleDetails?: (type: number) => void;
   onShowEquipmentDetails?: (type: string) => void;
   onBack: () => void;
+  favorite?: boolean;
+  onToggleFavorite?: () => void;
 }) {
   const vehicles = read(vehiclesResult, parseVehicleUsage);
   const equipments = read(equipmentsResult, parseEquipments);
@@ -555,7 +558,11 @@ export function BuildingInventoryPage({ building, vehiclesResult, equipmentsResu
   return <div className="report-page">
     <div className="section-heading">
       <div><h2>{building.name || (building.id === undefined ? "Gebouwdetails" : `Gebouw ${building.id}`)}</h2><p>Voertuigen en equipment met dit gebouw als standplaats of opslaglocatie.</p></div>
-      <button className="back-button" onClick={onBack}>Terug naar overzicht</button>
+      <div className="vehicle-list-controls">
+        {onToggleFavorite && building.id !== undefined && <FavoriteButton
+          name={building.name || `Gebouw ${building.id}`} selected={favorite} onClick={onToggleFavorite} />}
+        <button className="back-button" onClick={onBack}>Terug naar overzicht</button>
+      </div>
     </div>
     {building.id === undefined ? <Failure message="Dit gebouw heeft geen ID; gekoppelde voertuigen en equipment kunnen niet worden bepaald." /> : <>
       {vehicles.ok ? <DataTable title="Voertuigen bij dit gebouw" headers={["ID", "Naam", "Type", "Status"]}
@@ -581,37 +588,48 @@ export function BuildingInventoryPage({ building, vehiclesResult, equipmentsResu
 }
 
 export function BuildingLocationsPage({ result, vehiclesResult, equipmentsResult, gameVersion,
-  onShowVehicleDetails, onShowEquipmentDetails }: {
+  onShowVehicleDetails, onShowEquipmentDetails, selectedBuildingId: controlledId, onSelectBuilding,
+  favoriteBuildingIds = [], onToggleFavorite }: {
   result: DashboardResourceResult;
   vehiclesResult: DashboardResourceResult;
   equipmentsResult: DashboardResourceResult;
   gameVersion?: "brandweer" | "politie";
   onShowVehicleDetails?: (type: number) => void;
   onShowEquipmentDetails?: (type: string) => void;
+  selectedBuildingId?: number | null;
+  onSelectBuilding?: (id: number | null) => void;
+  favoriteBuildingIds?: number[];
+  onToggleFavorite?: (building: Building) => void;
 }) {
-  const [selectedBuildingId, setSelectedBuildingId] = useState<number | null>(null);
+  const [localBuildingId, setLocalBuildingId] = useState<number | null>(null);
+  const selectedBuildingId = controlledId === undefined ? localBuildingId : controlledId;
+  const selectBuilding = onSelectBuilding ?? setLocalBuildingId;
   const parsed = read(result, parseBuildings);
   if (!parsed.ok) return <Failure message={parsed.error} />;
   if (selectedBuildingId !== null) {
     const building = parsed.value.find((item) => item.id === selectedBuildingId);
     if (!building) return <div className="report-page">
-      <button className="back-button" onClick={() => setSelectedBuildingId(null)}>Terug naar overzicht</button>
+      <button className="back-button" onClick={() => selectBuilding(null)}>Terug naar overzicht</button>
       <Failure message="Dit gebouw is niet meer beschikbaar in de opgehaalde gegevens." />
     </div>;
     return <BuildingInventoryPage key={selectedBuildingId} building={building}
       vehiclesResult={vehiclesResult} equipmentsResult={equipmentsResult}
       gameVersion={gameVersion} onShowVehicleDetails={onShowVehicleDetails} onShowEquipmentDetails={onShowEquipmentDetails}
-      onBack={() => setSelectedBuildingId(null)} />;
+      favorite={favoriteBuildingIds.includes(selectedBuildingId)}
+      onToggleFavorite={onToggleFavorite ? () => onToggleFavorite(building) : undefined}
+      onBack={() => selectBuilding(null)} />;
   }
   return <div className="report-page">
     <p>Kies een gebouw om de voertuigen en het equipment op deze locatie te bekijken.</p>
-    <DataTable title="Gebouwlocaties" headers={["Naam", "ID"]} rawColumns={[1]}
+    <DataTable title="Gebouwlocaties" headers={["Naam", "ID"]} rawColumns={[1]} actionsLabel="Favoriet"
       empty="Geen gebouwen in bezit."
       rows={parsed.value.map((building) => {
         const id = building.id;
         return {
           cells: [building.name || (id === undefined ? "Naam niet beschikbaar" : `Gebouw ${id}`), id ?? "Niet beschikbaar"],
-          onDetails: id === undefined ? undefined : () => setSelectedBuildingId(id),
+          actions: id !== undefined && onToggleFavorite ? <FavoriteButton name={building.name || `Gebouw ${id}`}
+            selected={favoriteBuildingIds.includes(id)} onClick={() => onToggleFavorite(building)} /> : undefined,
+          onDetails: id === undefined ? undefined : () => selectBuilding(id),
         };
       })} />
   </div>;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   gameLocales, type DashboardResourceResult, type ReferenceKey,
 } from "../../shared/contracts";
@@ -11,21 +11,23 @@ import { loadReportedReference } from "./error-report";
 
 type Scalar = string | number;
 type Row = { cells: Scalar[]; sortValues?: Record<number, number | null>; url?: string; onDetails?: () => void;
-  tone?: "warning" | "danger" };
+  tone?: "warning" | "danger"; actions?: ReactNode };
 const format = (value: Scalar) => typeof value === "number" ? value.toLocaleString("nl-NL", { maximumFractionDigits: 2 }) : value;
 
 export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0, initialDescending = false, tone = "",
-  separateLinkButton = false, rawColumns = [], empty = "Geen resultaten gevonden." }: {
+  separateLinkButton = false, rawColumns = [], empty = "Geen resultaten gevonden.", actionsLabel = "Acties" }: {
   title: string; headers: string[]; rows: Row[]; linkColumn?: number; initialColumn?: number; initialDescending?: boolean;
   tone?: string;
   separateLinkButton?: boolean;
   rawColumns?: number[];
   empty?: string;
+  actionsLabel?: string;
 }) {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState({ column: initialColumn, descending: initialDescending });
   const [linkError, setLinkError] = useState("");
   const hasDetails = rows.some((row) => row.onDetails);
+  const hasActions = rows.some((row) => row.actions != null);
   const visible = rows.filter((row) => row.cells.some((cell) =>
     String(cell).toLocaleLowerCase("nl").includes(search.trim().toLocaleLowerCase("nl"))))
     .sort((a, b) => {
@@ -52,7 +54,7 @@ export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0,
           <button className="table-sort" onClick={() => setSort({
             column, descending: sort.column === column ? !sort.descending : false,
           })}>{header}{sort.column === column ? sort.descending ? " ↓" : " ↑" : ""}</button>
-        </th>)}{hasDetails && <th>Details</th>}</tr></thead><tbody>{visible.map((row, index) =>
+        </th>)}{hasActions && <th>{actionsLabel}</th>}{hasDetails && <th>Details</th>}</tr></thead><tbody>{visible.map((row, index) =>
           <tr key={index} className={row.tone ? `row-${row.tone}` : undefined}>{row.cells.map((cell, column) => <td key={column}>
             {column === linkColumn && row.url && separateLinkButton ? <div className="vehicle-id-cell">
               <span>{String(cell)}</span>
@@ -61,7 +63,7 @@ export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0,
             </div> : column === linkColumn && row.url ? <button className="text-link" onClick={() => {
               if (row.url) void open(row.url);
             }}>{format(cell)}</button> : rawColumns.includes(column) ? String(cell) : format(cell)}
-          </td>)}{hasDetails && <td>{row.onDetails && <button className="detail-button" onClick={row.onDetails}
+          </td>)}{hasActions && <td>{row.actions}</td>}{hasDetails && <td>{row.onDetails && <button className="detail-button" onClick={row.onDetails}
             aria-label={`Details van ${row.cells[0]}`}>Details ›</button>}</td>}</tr>)}</tbody></table></div>}
   </section>;
 }

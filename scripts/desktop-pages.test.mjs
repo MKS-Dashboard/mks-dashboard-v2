@@ -39,6 +39,181 @@ const app = await loadModule("src/renderer/src/App.tsx");
 const usage = await loadModule("src/main/user-usage.ts");
 const equipmentPages = await loadModule("src/renderer/src/EquipmentsPage.tsx");
 const dashboardPages = await loadModule("src/renderer/src/DashboardPages.tsx");
+const favoriteTools = await loadModule("src/renderer/src/favorites.tsx");
+
+test("favorites validate saved targets, deduplicate and keep game versions distinct", () => {
+  const page = { kind: "page", page: "vehicles" };
+  const building = { kind: "building", id: 7, name: "Kazerne Noord", gameVersion: "brandweer" };
+  const policeBuilding = { ...building, gameVersion: "politie" };
+  assert.deepEqual(favoriteTools.parseFavorites(JSON.stringify([page, building, page, policeBuilding])),
+    [page, building, policeBuilding]);
+  assert.notEqual(favoriteTools.favoriteKey(building), favoriteTools.favoriteKey(policeBuilding));
+  for (const invalid of [null, {}, [{ kind: "page", page: "missing" }], [{ ...building, id: -1 }],
+    [{ ...building, id: 1.5 }], [{ ...building, gameVersion: "missing" }], [{ ...building, name: "" }]]) {
+    assert.throws(() => favoriteTools.parseFavorites(JSON.stringify(invalid)), /favorieten zijn ongeldig/);
+  }
+  assert.throws(() => favoriteTools.parseFavorites("{"));
+});
+
+test("favorites survive reload, remove only their own target and preserve state when storage fails", async () => {
+  const react = require("react");
+  let state = [];
+  let cursor = 0;
+  const effects = [];
+  const module = await loadModule("src/renderer/src/favorites.tsx", { react: {
+    ...react,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+    useEffect(effect, deps) {
+      const index = cursor++;
+      if (!(index in state) || deps.some((value, i) => value !== state[index][i])) {
+        state[index] = deps;
+        effects.push(effect);
+      }
+    },
+  } });
+  const originalStorage = globalThis.localStorage;
+  const values = new Map();
+  let failRead = false;
+  let failWrite = false;
+  globalThis.localStorage = {
+    getItem(key) { if (failRead) throw new Error("Lezen mislukt"); return values.get(key) ?? null; },
+    setItem(key, value) { if (failWrite) throw new Error("Opslaan mislukt"); values.set(key, value); },
+  };
+  const hook = () => {
+    cursor = 0;
+    const result = module.useFavorites();
+    effects.splice(0).forEach((effect) => effect());
+    return result;
+  };
+  const page = { kind: "page", page: "vehicles" };
+  const building = { kind: "building", id: 7, name: "Kazerne Noord", gameVersion: "brandweer" };
+  try {
+    hook();
+    assert.equal(hook().ready, true);
+    assert.equal(hook().enabled, true);
+    assert.equal(hook().settingsReady, true);
+    hook().toggle(page);
+    hook().toggle(building);
+    const savedFavorites = values.get("mks-favorites");
+    hook().changeEnabled(false);
+    assert.equal(hook().enabled, false);
+    assert.equal(values.get("mks-favorites-enabled"), "false");
+    assert.equal(values.get("mks-favorites"), savedFavorites);
+    state = [];
+    hook();
+    assert.deepEqual(hook().favorites, [page, building]);
+    assert.equal(hook().enabled, false);
+    failWrite = true;
+    hook().changeEnabled(true);
+    assert.equal(hook().enabled, false);
+    assert.match(hook().settingError, /Opslaan mislukt/);
+    assert.equal(values.get("mks-favorites-enabled"), "false");
+    failWrite = false;
+    hook().changeEnabled(true);
+    assert.equal(hook().enabled, true);
+    assert.equal(hook().settingError, "");
+    assert.deepEqual(hook().favorites, [page, building]);
+    const third = { kind: "building", id: 7, name: "Politiebureau", gameVersion: "politie" };
+    const fourth = { kind: "page", page: "progressdata" };
+    hook().toggle(third);
+    const fullSelection = values.get("mks-favorites");
+    hook().toggle(fourth);
+    assert.match(hook().error, /maximaal 3 favorieten/);
+    assert.deepEqual(hook().favorites, [page, building, third]);
+    assert.equal(values.get("mks-favorites"), fullSelection);
+    state = [];
+    hook();
+    assert.deepEqual(hook().favorites, [page, building, third]);
+    hook().toggle(third);
+    hook().toggle(fourth);
+    assert.deepEqual(hook().favorites, [page, building, fourth]);
+    assert.equal(hook().error, "");
+    hook().toggle(fourth);
+    hook().toggle(page);
+    assert.deepEqual(hook().favorites, [building]);
+    const saved = values.get("mks-favorites");
+    failWrite = true;
+    hook().toggle(building);
+    assert.match(hook().error, /Opslaan mislukt/);
+    assert.deepEqual(hook().favorites, [building]);
+    assert.equal(values.get("mks-favorites"), saved);
+    failWrite = false;
+    hook().toggle(building);
+    assert.deepEqual(hook().favorites, []);
+    assert.equal(hook().error, "");
+    const fifth = { kind: "page", page: "about" };
+    values.set("mks-favorites", JSON.stringify([page, building, third, fourth, fifth]));
+    state = [];
+    hook();
+    assert.match(hook().error, /Je hebt 5 favorieten opgeslagen/);
+    hook().toggle({ kind: "page", page: "settings" });
+    assert.equal(hook().favorites.length, 5);
+    hook().toggle(fifth);
+    assert.match(hook().error, /Je hebt 4 favorieten opgeslagen/);
+    hook().toggle(fourth);
+    assert.deepEqual(hook().favorites, [page, building, third]);
+    assert.equal(hook().error, "");
+    values.set("mks-favorites-enabled", "invalid");
+    state = [];
+    hook();
+    assert.match(hook().settingError, /favorieteninstelling is ongeldig/);
+    hook().changeEnabled(false);
+    assert.equal(hook().settingError, "");
+    values.set("mks-favorites", "{}");
+    state = [];
+    hook();
+    assert.match(hook().error, /opgeslagen favorieten zijn ongeldig/);
+    failRead = true;
+    state = [];
+    hook();
+    assert.match(hook().error, /Lezen mislukt/);
+    assert.match(hook().settingError, /Lezen mislukt/);
+  } finally {
+    if (originalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = originalStorage;
+  }
+});
+
+test("building favorite actions and controlled navigation open the requested inventory", async () => {
+  const react = require("react");
+  const buildingPages = await loadModule("src/renderer/src/DashboardPages.tsx", { react: {
+    ...react, useState(initial) { return [initial, () => {}]; },
+  } });
+  let selectedBuildingId = null;
+  const toggles = [];
+  const props = {
+    result: ok([
+      { id: 7, caption: "Kazerne Noord", building_type: 0 },
+      { caption: "Zonder ID", building_type: 0 },
+    ]),
+    vehiclesResult: ok([]), equipmentsResult: ok([]),
+    favoriteBuildingIds: [7],
+    onSelectBuilding(id) { selectedBuildingId = id; },
+    onToggleFavorite(building) { toggles.push(building.id); },
+  };
+  const page = () => buildingPages.BuildingLocationsPage({ ...props, selectedBuildingId });
+  const html = () => renderToStaticMarkup(page());
+  const markup = html();
+  assert.match(markup, /<th>Favoriet<\/th>/);
+  assert.match(markup, /aria-label="Kazerne Noord uit favorieten verwijderen"[^>]*aria-pressed="true"/);
+  assert.doesNotMatch(markup, /Zonder ID aan favorieten toevoegen/);
+  const table = page().props.children.find((child) => child?.type?.name === "DataTable");
+  table.props.rows[0].actions.props.onClick();
+  assert.deepEqual(toggles, [7]);
+  table.props.rows[0].onDetails();
+  assert.equal(selectedBuildingId, 7);
+  assert.equal(page().props.building.id, 7);
+  page().props.onToggleFavorite();
+  assert.deepEqual(toggles, [7, 7]);
+  page().props.onBack();
+  assert.equal(selectedBuildingId, null);
+  selectedBuildingId = 999;
+  assert.match(html(), /Dit gebouw is niet meer beschikbaar/);
+});
 
 test("compact capacity circles preserve counts, zero capacity and overflow warnings", () => {
   const render = (component, props) => renderToStaticMarkup(createElement(component, props));

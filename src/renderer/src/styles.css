@@ -191,6 +191,76 @@ input:focus-visible {
   background: #f5f6fa;
 }
 
+.favorite-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #8a95a5;
+  cursor: pointer;
+}
+
+.favorite-button.selected {
+  color: #b57b12;
+}
+
+.favorite-button:hover {
+  border-color: #e9d8ae;
+  background: #fff8e9;
+  color: #9c690c;
+}
+
+.favorite-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.favorites-nav {
+  max-height: 28vh;
+  flex-shrink: 0;
+  margin-bottom: 16px;
+}
+
+.favorite-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.favorite-nav-row .nav-item {
+  min-width: 0;
+  flex: 1;
+}
+
+.favorite-nav-row .nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.favorite-nav-row .nav-icon {
+  flex-shrink: 0;
+}
+
+.favorites-empty {
+  margin: 0;
+  padding: 0 11px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #8a95a5;
+}
+
+.menu-collapsed .favorites-empty,
+.menu-collapsed .favorite-nav-row > .favorite-button {
+  display: none;
+}
+
 .nav-item.active {
   color: #c62430;
   background: #fff1f1;
