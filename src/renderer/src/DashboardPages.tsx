@@ -4,7 +4,7 @@ import { DataTable } from "./AccountPages";
 import { read, vehicleStatusIncluded, type VehicleStatusSelection } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
-  buildingOverview, capacityOverview, equipmentTypeName, parseBuildings, parseEquipments, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
+  buildingOverview, capacityOverview, capacityStatus, equipmentTypeName, parseBuildings, parseEquipments, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
   type Building, type Capacity,
 } from "./dashboard-model";
 
@@ -637,12 +637,13 @@ export function ProgressPage({ data }: { data: DashboardData }) {
   const visible = (capacity: Capacity | undefined) =>
     capacity && (!includes.hideEmpty || capacity.total !== 0 || capacity.used !== 0) ? capacity : undefined;
   const resources = [
-    ...(includes.beds ? [{ name: "Ziekenhuisbedden", own: visible(ownCapacity?.beds), team: visible(teamCapacity?.beds) }] : []),
-    ...(includes.cells ? [{ name: "Cellen", own: visible(ownCapacity?.cells), team: visible(teamCapacity?.cells) }] : []),
+    ...(includes.beds ? [{ name: "Ziekenhuisbedden", own: visible(ownCapacity?.beds), team: visible(teamCapacity?.beds), occupancyWarnings: true }] : []),
+    ...(includes.cells ? [{ name: "Cellen", own: visible(ownCapacity?.cells), team: visible(teamCapacity?.cells), occupancyWarnings: true }] : []),
   ].filter((item) => !includes.hideEmpty || item.own || item.team);
   const schools = ((includes.ownSchools || includes.teamSchools) ? (ownCapacity?.schools ?? teamCapacity?.schools ?? []) : [])
     .map((school, index) => ({
       name: school.name,
+      occupancyWarnings: false,
       own: includes.ownSchools ? visible(ownCapacity?.schools[index]) : undefined,
       team: includes.teamSchools ? visible(teamCapacity?.schools[index]) : undefined,
     })).filter((item) => !includes.hideEmpty || item.own || item.team);
@@ -668,14 +669,14 @@ export function ProgressPage({ data }: { data: DashboardData }) {
       {[...resources, ...schools].map((item) => <section className="data-panel compact-capacity-panel" key={item.name}>
         <h3>{item.name}</h3>
         <div className="compact-capacity-pair">
-          {item.own && <CapacityCircle label="Eigen" capacity={item.own} />}
-          {item.team && <CapacityCircle label="Team" capacity={item.team} />}
+          {item.own && <CapacityCircle label="Eigen" capacity={item.own} occupancyWarnings={item.occupancyWarnings} />}
+          {item.team && <CapacityCircle label="Team" capacity={item.team} occupancyWarnings={item.occupancyWarnings} />}
         </div>
       </section>)}
     </div> : <>
     {resources.map((item) => <section className="data-panel capacity-panel" key={item.name}><h2>{item.name}</h2>
-      {item.own && <CapacityBar label="Eigen" capacity={item.own} />}
-      {item.team && <CapacityBar label="Team" capacity={item.team} />}
+      {item.own && <CapacityBar label="Eigen" capacity={item.own} occupancyWarnings />}
+      {item.team && <CapacityBar label="Team" capacity={item.team} occupancyWarnings />}
     </section>)}
     {(includes.hideEmpty ? schools.length > 0 : includes.ownSchools || includes.teamSchools) &&
       <div className="section-heading"><h2>Scholen</h2></div>}
@@ -687,7 +688,12 @@ export function ProgressPage({ data }: { data: DashboardData }) {
   </div>;
 }
 
-function CapacityBar({ label, capacity }: { label: string; capacity: Capacity }) {
+function CapacityStatusLabel({ capacity }: { capacity: Capacity }) {
+  const status = capacityStatus(capacity);
+  return <span className={`capacity-status${status.tone ? ` capacity-status-${status.tone}` : ""}`}>{status.label}</span>;
+}
+
+function CapacityBar({ label, capacity, occupancyWarnings = false }: { label: string; capacity: Capacity; occupancyWarnings?: boolean }) {
   const percentage = capacity.total === 0 ? 0 : capacity.used / capacity.total * 100;
   const free = Math.max(0, capacity.total - capacity.used);
   return <div className="capacity-row">
@@ -698,11 +704,12 @@ function CapacityBar({ label, capacity }: { label: string; capacity: Capacity })
       <div className="capacity-used" style={{ width: `${Math.min(100, percentage)}%` }} />
     </div>
     <div className="capacity-legend"><span>In gebruik: {count(capacity.used)}</span><span>Vrij: {count(free)} / Totaal: {count(capacity.total)}</span></div>
+    {occupancyWarnings && <CapacityStatusLabel capacity={capacity} />}
     {capacity.used > capacity.total && <Failure message="De API meldt meer bezetting dan berekende capaciteit." />}
   </div>;
 }
 
-export function CapacityCircle({ label, capacity }: { label: string; capacity: Capacity }) {
+export function CapacityCircle({ label, capacity, occupancyWarnings = false }: { label: string; capacity: Capacity; occupancyWarnings?: boolean }) {
   const percentage = capacity.total === 0 ? 0 : capacity.used / capacity.total * 100;
   const displayed = percentage.toLocaleString("nl-NL", { maximumFractionDigits: 1 });
   const free = Math.max(0, capacity.total - capacity.used);
@@ -721,7 +728,8 @@ export function CapacityCircle({ label, capacity }: { label: string; capacity: C
       <span>Vrij: <b>{count(free)}</b></span>
       <span>Totaal: <b>{count(capacity.total)}</b></span>
     </div>
-    {capacity.total === 0 && <span className="capacity-circle-note">Geen capaciteit</span>}
+    {occupancyWarnings ? <CapacityStatusLabel capacity={capacity} /> :
+      capacity.total === 0 && <span className="capacity-circle-note">Geen capaciteit</span>}
     {capacity.used > capacity.total && <Failure message="De API meldt meer bezetting dan berekende capaciteit." />}
   </div>;
 }

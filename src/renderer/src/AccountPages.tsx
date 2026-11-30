@@ -4,13 +4,14 @@ import {
 } from "../../shared/contracts";
 import { Failure, Table } from "./DashboardPages";
 import { accountUsername, creditStatistics, list, read, record } from "./page-data";
-import { parseBuildings, capacityOverview, type Building } from "./dashboard-model";
+import { parseBuildings, capacityOverview, capacityStatus, type Building } from "./dashboard-model";
 import specializations from "./data/specializations.json";
 import { schoolingRecords } from "./schoolings";
 import { loadReportedReference } from "./error-report";
 
 type Scalar = string | number;
-type Row = { cells: Scalar[]; sortValues?: Record<number, number | null>; url?: string; onDetails?: () => void };
+type Row = { cells: Scalar[]; sortValues?: Record<number, number | null>; url?: string; onDetails?: () => void;
+  tone?: "warning" | "danger" };
 const format = (value: Scalar) => typeof value === "number" ? value.toLocaleString("nl-NL", { maximumFractionDigits: 2 }) : value;
 
 export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0, initialDescending = false, tone = "",
@@ -52,7 +53,7 @@ export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0,
             column, descending: sort.column === column ? !sort.descending : false,
           })}>{header}{sort.column === column ? sort.descending ? " ↓" : " ↑" : ""}</button>
         </th>)}{hasDetails && <th>Details</th>}</tr></thead><tbody>{visible.map((row, index) =>
-          <tr key={index}>{row.cells.map((cell, column) => <td key={column}>
+          <tr key={index} className={row.tone ? `row-${row.tone}` : undefined}>{row.cells.map((cell, column) => <td key={column}>
             {column === linkColumn && row.url && separateLinkButton ? <div className="vehicle-id-cell">
               <span>{String(cell)}</span>
               <button className="vehicle-open-button" title="Open in browser" aria-label={`Open voertuig ${cell} in browser`}
@@ -139,11 +140,16 @@ export function BuildingDetailsPage({ result, kind, alliance = false }: {
   }
   const selected = parsed.value.filter((building) => building.type === (kind === "hospitals" ? 2 : alliance ? 12 : 5));
   return <DataTable title={`${alliance ? "Team" : "Eigen"} ${kind === "hospitals" ? "ziekenhuizen" : "cellen"}`}
-    headers={["Naam", kind === "hospitals" ? "Bedden" : "Cellen", "In gebruik", "Vrij"]}
+    headers={["Naam", kind === "hospitals" ? "Bedden" : "Cellen", "In gebruik", "Vrij", "Bezetting"]}
     rows={selected.map((building) => {
       const overview = capacityOverview([building], alliance);
       const capacity = kind === "hospitals" ? overview.beds : overview.cells;
-      return { cells: [name(building), capacity.total, capacity.used, Math.max(0, capacity.total - capacity.used)] };
+      const status = capacityStatus(capacity);
+      const percentage = capacity.total === 0 ? "" :
+        `${(capacity.used / capacity.total * 100).toLocaleString("nl-NL", { maximumFractionDigits: 2 })}% - `;
+      return { cells: [name(building), capacity.total, capacity.used, Math.max(0, capacity.total - capacity.used),
+        `${percentage}${status.label}`], tone: status.tone,
+        sortValues: { 4: capacity.total === 0 ? null : capacity.used / capacity.total } };
     })} />;
 }
 

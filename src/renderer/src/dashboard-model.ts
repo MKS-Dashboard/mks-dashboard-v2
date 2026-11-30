@@ -304,6 +304,16 @@ export interface Capacity {
   used: number;
 }
 
+export function capacityStatus(capacity: Capacity): { label: string; tone?: "warning" | "danger" } {
+  if (capacity.total === 0) return capacity.used > 0
+    ? { label: "Geen capaciteit; bezetting gemeld", tone: "danger" }
+    : { label: "Geen capaciteit" };
+  if (capacity.used > capacity.total) return { label: "Boven capaciteit", tone: "danger" };
+  if (capacity.used === capacity.total) return { label: "Vol", tone: "danger" };
+  if (capacity.used / capacity.total >= 0.8) return { label: "Bijna vol", tone: "warning" };
+  return { label: "Ruimte beschikbaar" };
+}
+
 export function capacityOverview(buildings: Building[], alliance = false) {
   const extensionCount = (building: Building, captions: string[]) =>
     building.extensions.filter((extension) => extension.available === true && captions.includes(extension.caption)).length;

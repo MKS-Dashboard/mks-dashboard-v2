@@ -1376,6 +1376,73 @@ test("own building locations open inventory, return to overview and handle remov
   assert.match(render(dashboardPages.BuildingLocationsPage, { ...props, result: { ok: false, error: "Gebouwen offline" } }), /Gebouwen offline/);
 });
 
+test("hospital and cell tables mark occupancy with text and highlight, for own and team buildings", () => {
+  const hospitals = ok([
+    { id: 1, caption: "Bijna vol ziekenhuis", building_type: 2, patient_count: 8 },
+    { id: 2, caption: "Vol ziekenhuis", building_type: 2, patient_count: 10 },
+    { id: 3, caption: "Overvol ziekenhuis", building_type: 2, patient_count: 11 },
+    { id: 4, caption: "Ruim ziekenhuis", building_type: 2, patient_count: 7 },
+  ]);
+  for (const alliance of [false, true]) {
+    const html = render(pages.BuildingDetailsPage, { result: hospitals, kind: "hospitals", alliance });
+    assert.match(html, /class="row-warning"><td>Bijna vol ziekenhuis/);
+    assert.match(html, /80% - Bijna vol/);
+    assert.match(html, /class="row-danger"><td>Vol ziekenhuis/);
+    assert.match(html, /100% - Vol/);
+    assert.match(html, /110% - Boven capaciteit/);
+    assert.match(html, /70% - Ruimte beschikbaar/);
+    const cells = render(pages.BuildingDetailsPage, { kind: "cells", alliance, result: ok([
+      { building_type: alliance ? 12 : 5, prisoner_count: alliance ? 8 : 4,
+        extensions: alliance ? [] : Array.from({ length: 5 }, () => ({ caption: "Extra cel", available: true })) },
+    ]) });
+    assert.match(cells, /80% - Bijna vol/);
+    assert.match(cells, /row-warning/);
+  }
+  const noCapacity = render(pages.BuildingDetailsPage, { kind: "cells", result: ok([
+    { caption: "Geen cellen", building_type: 5 },
+    { caption: "Foutieve bezetting", building_type: 5, prisoner_count: 1 },
+  ]) });
+  assert.match(noCapacity, /Geen capaciteit/);
+  assert.match(noCapacity, /Geen capaciteit; bezetting gemeld/);
+  assert.doesNotMatch(noCapacity, /NaN|Infinity|0%/);
+  assert.match(render(pages.BuildingDetailsPage, { kind: "cells", result: { ok: false, error: "Bron offline" } }), /Bron offline/);
+});
+
+test("progress occupancy labels cover resource bars and compact circles without warning for schools", async () => {
+  const data = {
+    buildings: ok([
+      { building_type: 2, patient_count: 8 },
+      { building_type: 5, prisoner_count: 1, extensions: [{ caption: "Extra cel", available: true }] },
+      { building_type: 4, schoolings: [{}] },
+    ]),
+    allianceBuildings: ok([{ building_type: 2, patient_count: 10 }]),
+  };
+  const normal = render(dashboardPages.ProgressPage, { data });
+  assert.equal((normal.match(/capacity-status-warning/g) ?? []).length, 1);
+  assert.equal((normal.match(/capacity-status-danger/g) ?? []).length, 2);
+  assert.match(normal, /Bijna vol/);
+  assert.match(normal, />Vol</);
+  assert.match(normal, /Geen capaciteit/);
+  const react = require("react");
+  let cursor = 0;
+  const compactPages = await loadModule("src/renderer/src/DashboardPages.tsx", { react: {
+    ...react,
+    useState(initial) { return [cursor++ === 0 ? true : initial, () => {}]; },
+  } });
+  const compact = render(compactPages.ProgressPage, { data });
+  assert.match(compact, /class="capacity-circle" role="meter"/);
+  assert.equal((compact.match(/capacity-status-warning/g) ?? []).length, 1);
+  assert.equal((compact.match(/capacity-status-danger/g) ?? []).length, 2);
+  assert.match(compact, /Bijna vol/);
+  assert.match(compact, />Vol</);
+  const overflow = render(dashboardPages.CapacityCircle, {
+    label: "Eigen", capacity: { total: 0, used: 1 }, occupancyWarnings: true,
+  });
+  assert.match(overflow, /Geen capaciteit; bezetting gemeld/);
+  assert.match(overflow, /meer bezetting/);
+  assert.doesNotMatch(overflow, /NaN|Infinity/);
+});
+
 test("building details show names, active specializations and accurate local capacity", () => {
   const result = ok([
     { id: 10, caption: "Centraal ziekenhuis", building_type: 2, patient_count: 7, level: 3,

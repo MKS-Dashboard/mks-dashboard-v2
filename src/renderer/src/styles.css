@@ -1278,6 +1278,37 @@ input:focus-visible {
   background: #fafbfd;
 }
 
+.report-table tbody tr.row-warning {
+  background: #fff1c4;
+  color: #6b4600;
+}
+
+.report-table tbody tr.row-danger {
+  background: #fbe0e2;
+  color: #8c1c24;
+}
+
+.capacity-status {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: #eef1f6;
+  color: #39495f;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.capacity-status-warning {
+  background: #fff1c4;
+  color: #6b4600;
+}
+
+.capacity-status-danger {
+  background: #fbe0e2;
+  color: #8c1c24;
+}
+
 .report-table.fire th { background: #fbe0e2; }
 .report-table.medical th { background: #fff1c4; }
 .report-table.police th { background: #dceaff; }

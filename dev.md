@@ -61,6 +61,8 @@ Voertuiggebruik toont per voertuigtype de verdeling van de zichtbare statuscodes
 
 Hulpdiensten worden afgeleid uit de categorieën in de meegeleverde voertuig-, groeps- en waardenbestanden. Nieuwe categorieën verschijnen automatisch met hun eigen naam en een neutrale opmaak; bestaande categorieën behouden hun vertrouwde naam en kleur. `RWS` en `Rijkswaterstaat` worden als dezelfde hulpdienst behandeld.
 
+Eigen en teamziekenhuizen en cellen tonen vanaf 80% bezetting **Bijna vol** en bij 100% **Vol**, met tekst en een waarschuwingskleur. De grens gebruikt de ongeronde bezetting. Deze meldingen staan ook bij de betreffende balken en cirkels op Progressdata, maar niet bij scholen. Nul capaciteit toont **Geen capaciteit**, niet 0% of een deling door nul. Bezetting boven de berekende capaciteit of zonder capaciteit wordt afzonderlijk gemarkeerd; ontbrekende of ongeldige bronnen blijven foutmeldingen en worden niet als lege capaciteit weergegeven. De bezetting blijft gebaseerd op de bestaande capaciteitsberekening.
+
 Het voertuigenoverzicht en de voertuigdetails delen een lokaal bewaard statusfilter op basis van `fms_show`. De voertuigdetails tonen de status per voertuig. Een klik op een status in een diagram of legenda opent de bijbehorende voertuigdetails en filtert uitsluitend op die status; met **Alles tonen** wordt het filter gereset. Dit filter staat los van de weergave-instellingen van voertuiggebruik.
 
 Gameverzoeken worden in het Electron-main-proces lokaal uitgevoerd en zijn alleen-lezen. De app gebruikt geen MKS-proxy.

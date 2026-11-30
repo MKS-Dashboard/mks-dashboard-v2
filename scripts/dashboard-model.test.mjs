@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseVehicles, parseVehicleUsage, parseBuildings, vehicleOverview, vehicleUsage, buildingOverview, capacityOverview,
+  parseVehicles, parseVehicleUsage, parseBuildings, vehicleOverview, vehicleUsage, buildingOverview, capacityOverview, capacityStatus,
 } from "../src/renderer/src/dashboard-model.ts";
 import vehicleCatalog from "../src/renderer/src/data/vehicles.json" with { type: "json" };
 import groupCatalog from "../src/renderer/src/data/vehicle-groups.json" with { type: "json" };
@@ -127,6 +127,22 @@ test("progress counts beds, cells and classrooms using only available capacity",
     building(12, { prisoner_count: 5, extensions: [extension("Extra cel")] }),
   ]), true);
   assert.deepEqual(team.cells, { total: 11, used: 5 });
+});
+
+test("occupancy warnings use exact thresholds and distinguish zero capacity and overflow", () => {
+  for (const [used, total, label, tone] of [
+    [7999, 10000, "Ruimte beschikbaar", undefined],
+    [4, 5, "Bijna vol", "warning"],
+    [9999, 10000, "Bijna vol", "warning"],
+    [10, 10, "Vol", "danger"],
+    [11, 10, "Boven capaciteit", "danger"],
+    [0, 0, "Geen capaciteit", undefined],
+    [1, 0, "Geen capaciteit; bezetting gemeld", "danger"],
+  ]) {
+    const status = capacityStatus({ used, total });
+    assert.equal(status.label, label);
+    assert.equal(status.tone, tone);
+  }
 });
 
 test("empty accounts have zero capacity and invalid API shapes report errors", () => {
