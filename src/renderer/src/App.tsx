@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { BuildingLocationsPage, BuildingsPage, ProgressPage, VehiclesSection, VehicleUsagePage } from "./DashboardPages";
-import { accountUsername, dashboardSessionStatus, parseVehicleBuildingSelection, parseVehicleStatusSelection, read,
-  type VehicleBuildingSelection, type VehicleStatusSelection } from "./page-data";
+import { BuildingLocationsPage, BuildingsPage, ProgressPage, SettingsButton, SettingsDialog, SettingsGroup, VehiclesSection, vehicleStatusLabel, vehicleStatusNames, VehicleUsagePage } from "./DashboardPages";
+import { accountUsername, dashboardSessionStatus, defaultOverviewStatistics, parseOverviewStatistics, parseVehicleBuildingSelection, parseVehicleStatusSelection, read, savePageSettings,
+  type OverviewStatisticKey, type VehicleBuildingSelection, type VehicleStatusSelection } from "./page-data";
 import { schoolingRecords } from "./schoolings";
 import { defaultRefreshMinutes, parseRefreshMinutes, refreshCountdown, refreshDue } from "./refresh-interval";
 import { AccountPage, AlliancePage, BuildingDetailsPage, CreditsPage, DesktopIssuesOverview, SchoolingsPage, SuggestionsPage } from "./AccountPages";
@@ -11,7 +11,7 @@ import { RawResponsesPage } from "./RawResponsesPage";
 import { ErrorReportPanel } from "./ErrorReportPanel";
 import { EquipmentsPage } from "./EquipmentsPage";
 import { FavoriteButton, favoriteKey, useFavorites, type Favorite } from "./favorites";
-import { parseBuildings } from "./dashboard-model";
+import { capacityOverview, parseBuildings, parseEquipments, parseVehicleUsage } from "./dashboard-model";
 import { clearReportIssues, recordAppIssue } from "./error-report";
 import { navigationGroups, navigationPages, pageAllowed, pageLabel, type PageKey } from "./navigation";
 import {
@@ -46,10 +46,48 @@ export function RefreshCountdown({ lastUpdated, minutes }: { lastUpdated: Date; 
   </span>;
 }
 
-export function OverviewSummary({ data, username, lastUpdated, loading, autoRefresh, refreshMinutes, onNavigate, onRefresh }: {
+type OverviewStatisticCard = {
+  key: OverviewStatisticKey; label: string; value: string | number; hint: string; page: PageKey; onClick?: () => void;
+};
+
+export function OverviewSummary({ data, username, lastUpdated, loading, autoRefresh, refreshMinutes, onNavigate, onRefresh, onSelectVehicleStatus }: {
   data: DashboardData; username: string | null; lastUpdated: Date | null; loading: boolean;
   autoRefresh: boolean; refreshMinutes: number; onNavigate: (page: PageKey) => void; onRefresh: () => void;
+  onSelectVehicleStatus: (status: number | null) => void;
 }) {
+  const [selectedStatistics, setSelectedStatistics] = useState<OverviewStatisticKey[]>([...defaultOverviewStatistics]);
+  const [settingsError, setSettingsError] = useState("");
+  const [settingsReady, setSettingsReady] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("mks-overview-statistics");
+      if (saved !== null) setSelectedStatistics(parseOverviewStatistics(saved));
+      else {
+        const legacy = localStorage.getItem("mks-overview-hidden-statistics");
+        if (legacy !== null) {
+          const hidden = parseOverviewStatistics(legacy);
+          setSelectedStatistics(defaultOverviewStatistics.filter((key) => !hidden.includes(key)));
+        }
+      }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "De overzichtsinstellingen konden niet worden gelezen.";
+      recordAppIssue("Overzichtsinstellingen", message);
+      setSettingsError(message);
+    }
+    setSettingsReady(true);
+  }, []);
+  function changeStatistics(selection: OverviewStatisticKey[]): void {
+    try {
+      localStorage.setItem("mks-overview-statistics", JSON.stringify(selection));
+      setSelectedStatistics(selection);
+      setSettingsError("");
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "De overzichtsinstellingen konden niet worden opgeslagen.";
+      recordAppIssue("Overzichtsinstellingen", message);
+      setSettingsError(message);
+    }
+  }
   const balances = read(data.credits, (value) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new Error("De accountgegevens hebben een ongeldig formaat.");
@@ -67,12 +105,100 @@ export function OverviewSummary({ data, username, lastUpdated, loading, autoRefr
       coins: amount(account.coins_user_current ?? account.coins),
     };
   });
-  const cards = [
-    { label: "Voertuigen", value: resourceCount(data, "vehicles"), hint: "klaar voor jouw inzetten", page: "vehicles" },
-    { label: "Gebouwen", value: resourceCount(data, "buildings"), hint: "jouw netwerk van locaties", page: "buildings" },
-    { label: "Credits", value: balances.ok ? balances.value.credits : "Niet beschikbaar", hint: "beschikbaar saldo", page: "credits" },
-    { label: "Coins", value: balances.ok ? balances.value.coins : "Niet beschikbaar", hint: "beschikbaar saldo", page: "credits" },
-  ] as const;
+  const equipment = selectedStatistics.includes("equipments") ? read(data.equipments, parseEquipments) : null;
+  const schoolings = selectedStatistics.includes("schoolings") ? read(data.schoolings, (value) =>
+    schoolingRecords(value).filter((schooling) => {
+      if (typeof schooling.running !== "boolean") throw new Error("Een opleiding heeft geen geldige gestartstatus.");
+      return schooling.running;
+    }).length) : null;
+  const capacity = selectedStatistics.some((key) => ["beds", "cells", "freeClassrooms", "usedClassrooms"].includes(key)) ?
+    read(data.buildings, (value) => {
+      const available = {
+        beds: { free: 0, total: 0, used: 0, overflow: false },
+        cells: { free: 0, total: 0, used: 0, overflow: false },
+        classrooms: { free: 0, total: 0, used: 0, overflow: false },
+      };
+      for (const building of parseBuildings(value)) {
+        const overview = capacityOverview([building]);
+        const capacities = { ...overview, classrooms: overview.schools.reduce((sum, school) =>
+          ({ total: sum.total + school.total, used: sum.used + school.used }), { total: 0, used: 0 }) };
+        for (const kind of ["beds", "cells", "classrooms"] as const) {
+          available[kind].free += Math.max(0, capacities[kind].total - capacities[kind].used);
+          available[kind].total += capacities[kind].total;
+          available[kind].used += capacities[kind].used;
+          available[kind].overflow ||= capacities[kind].used > capacities[kind].total;
+        }
+      }
+      return available;
+    }) : null;
+  const vehicles = read(data.vehicles, parseVehicleUsage);
+  const selectedStatusKeys = selectedStatistics.filter((key) => key.startsWith("vehicleStatus:"));
+  const statusCounts = new Map<number | null, number>();
+  if (vehicles.ok) {
+    for (const vehicle of vehicles.value) statusCounts.set(vehicle.status, (statusCounts.get(vehicle.status) ?? 0) + 1);
+  }
+  const statuses = [...new Set([
+    ...Object.keys(vehicleStatusNames).map(Number), null,
+    ...statusCounts.keys(),
+    ...selectedStatusKeys.map((key) => key === "vehicleStatus:unknown" ? null : Number(key.slice("vehicleStatus:".length))),
+  ])].sort((a, b) => a === null ? 1 : b === null ? -1 : a - b);
+  const statisticErrors = [
+    equipment && !equipment.ok ? `Equipment: ${equipment.error}` : "",
+    schoolings && !schoolings.ok ? `Lopende opleidingen: ${schoolings.error}` : "",
+    capacity && !capacity.ok ? `Capaciteit: ${capacity.error}` : "",
+    selectedStatusKeys.length && !vehicles.ok ? `Voertuigstatussen: ${vehicles.error}` : "",
+  ].filter(Boolean).join(" ");
+  useEffect(() => {
+    if (statisticErrors) recordAppIssue("Overzichtsstatistieken", statisticErrors);
+  }, [statisticErrors]);
+  const cards: OverviewStatisticCard[] = [
+    { key: "vehicles", label: "Voertuigen", value: resourceCount(data, "vehicles"), hint: "klaar voor jouw inzetten", page: "vehicles" },
+    { key: "buildings", label: "Gebouwen", value: resourceCount(data, "buildings"), hint: "jouw netwerk van locaties", page: "buildings" },
+    { key: "credits", label: "Credits", value: balances.ok ? balances.value.credits : "Niet beschikbaar", hint: "beschikbaar saldo", page: "credits" },
+    { key: "coins", label: "Coins", value: balances.ok ? balances.value.coins : "Niet beschikbaar", hint: "beschikbaar saldo", page: "credits" },
+    { key: "equipments", label: "Equipment", value: equipment?.ok ? equipment.value.length.toLocaleString("nl-NL") : "Niet beschikbaar",
+      hint: "items in bezit", page: "equipments" },
+    { key: "beds", label: "Vrije ziekenhuisbedden", value: capacity?.ok ? capacity.value.beds.free.toLocaleString("nl-NL") : "Niet beschikbaar",
+      hint: capacity?.ok ? `van ${capacity.value.beds.total.toLocaleString("nl-NL")} bij eigen ziekenhuizen${capacity.value.beds.overflow ? " - bezetting boven capaciteit" : ""}` :
+        "bij eigen ziekenhuizen", page: "hospitals" },
+    { key: "cells", label: "Vrije cellen", value: capacity?.ok ? capacity.value.cells.free.toLocaleString("nl-NL") : "Niet beschikbaar",
+      hint: capacity?.ok ? `van ${capacity.value.cells.total.toLocaleString("nl-NL")} bij eigen cellen${capacity.value.cells.overflow ? " - bezetting boven capaciteit" : ""}` :
+        "bij eigen cellen", page: "cells" },
+    { key: "schoolings", label: "Lopende opleidingen", value: schoolings?.ok ? schoolings.value.toLocaleString("nl-NL") : "Niet beschikbaar",
+      hint: "gestarte eigen opleidingen", page: "schoolings" },
+    { key: "freeClassrooms", label: "Vrije klaslokalen", value: capacity?.ok ? capacity.value.classrooms.free.toLocaleString("nl-NL") : "Niet beschikbaar",
+      hint: capacity?.ok ? `van ${capacity.value.classrooms.total.toLocaleString("nl-NL")} bij eigen scholen${capacity.value.classrooms.overflow ? " - bezetting boven capaciteit" : ""}` :
+        "bij eigen scholen", page: "progressdata" },
+    { key: "usedClassrooms", label: "Bezette klaslokalen", value: capacity?.ok ? capacity.value.classrooms.used.toLocaleString("nl-NL") : "Niet beschikbaar",
+      hint: capacity?.ok ? `van ${capacity.value.classrooms.total.toLocaleString("nl-NL")} bij eigen scholen${capacity.value.classrooms.overflow ? " - bezetting boven capaciteit" : ""}` :
+        "bij eigen scholen", page: "progressdata" },
+  ];
+  const statusCards = statuses.map<OverviewStatisticCard>((status) => ({
+    key: `vehicleStatus:${status ?? "unknown"}`, label: `Voertuigen: ${vehicleStatusLabel(status)}`,
+    value: vehicles.ok ? (statusCounts.get(status) ?? 0).toLocaleString("nl-NL") : "Niet beschikbaar",
+    hint: status === null ? "zonder zichtbare status" : `zichtbare status ${status}`,
+    page: "vehicles", onClick: () => onSelectVehicleStatus(status),
+  }));
+  const defaultOrder = [...cards, ...statusCards].filter((card) => selectedStatistics.includes(card.key));
+  const visibleCards = [...defaultOrder].sort((a, b) => selectedStatistics.indexOf(a.key) - selectedStatistics.indexOf(b.key));
+  const customizedOrder = visibleCards.some((card, index) => card.key !== defaultOrder[index].key);
+  const selectedCardCount = cards.filter((card) => selectedStatistics.includes(card.key)).length;
+  const customized = selectedCardCount !== defaultOverviewStatistics.length ||
+    defaultOverviewStatistics.some((key) => !selectedStatistics.includes(key));
+  function statisticOptions(options: OverviewStatisticCard[]) {
+    return <div className="vehicle-filter-options">
+      {options.map((card) => <label className="progress-setting" key={card.key}><span>{card.label}</span>
+        <input type="checkbox" className="settings-toggle" checked={selectedStatistics.includes(card.key)}
+          disabled={!settingsReady} onChange={(event) => changeStatistics(event.target.checked
+            ? [...selectedStatistics, card.key] : selectedStatistics.filter((key) => key !== card.key))} /></label>)}
+    </div>;
+  }
+  function moveStatistic(key: OverviewStatisticKey, destination: number, control: HTMLButtonElement): void {
+    const updated = selectedStatistics.filter((item) => item !== key);
+    updated.splice(destination, 0, key);
+    changeStatistics(updated);
+    queueMicrotask(() => control.focus());
+  }
   return (
     <div className="overview-summary">
       <section className="overview-welcome" aria-labelledby="overview-welcome-title">
@@ -81,10 +207,52 @@ export function OverviewSummary({ data, username, lastUpdated, loading, autoRefr
           <h2 id="overview-welcome-title">{username ? `Welkom terug, ${username}` : "Welkom terug"}</h2>
           <p>Je voertuigen, locaties en team. Alles op één plek.</p>
         </div>
-        <button className="button button-primary" disabled={loading} onClick={onRefresh}>
-          {loading ? "Gegevens ophalen..." : "Gegevens vernieuwen"}
-        </button>
+        <div className="overview-welcome-actions">
+          <SettingsButton label="Instellingen voor overzicht" activeCount={Number(customized) + Number(selectedStatusKeys.length > 0) + Number(customizedOrder)}
+            onClick={() => setSettingsOpen(true)} />
+          <button className="button button-primary" disabled={loading} onClick={onRefresh}>
+            {loading ? "Gegevens ophalen..." : "Gegevens vernieuwen"}
+          </button>
+        </div>
       </section>
+      <SettingsDialog title="Instellingen overzicht" titleId="overview-settings-title" open={settingsOpen}
+        onClose={() => setSettingsOpen(false)} onReset={settingsReady ? () => changeStatistics([...defaultOverviewStatistics]) : undefined}>
+        <p>Kies welke statistiekkaarten op de startpagina zichtbaar zijn. Wijzigingen worden direct toegepast en bewaard.</p>
+        {settingsError && <div className="notice notice-error" role="alert">{settingsError}</div>}
+        {statisticErrors && <div className="notice notice-error" role="alert">{statisticErrors}</div>}
+        <SettingsGroup label="Statistieken" description={`${selectedCardCount} van ${cards.length} geselecteerd`}
+          active={customized} onReset={settingsReady ? () => changeStatistics([...selectedStatistics, ...cards.filter((card) => !selectedStatistics.includes(card.key)).map((card) => card.key)]) : undefined}
+          onClear={settingsReady ? () => changeStatistics(selectedStatusKeys) : undefined}>
+          {statisticOptions(cards)}
+        </SettingsGroup>
+        <SettingsGroup label="Voertuigen per status" description={`${selectedStatusKeys.length} van ${statusCards.length} geselecteerd`}
+          active={selectedStatusKeys.length > 0}
+          onReset={settingsReady ? () => changeStatistics([...selectedStatistics, ...statusCards.filter((card) => !selectedStatistics.includes(card.key)).map((card) => card.key)]) : undefined}
+          onClear={settingsReady ? () => changeStatistics(selectedStatistics.filter((key) => !key.startsWith("vehicleStatus:"))) : undefined}>
+          {statisticOptions(statusCards)}
+        </SettingsGroup>
+        <SettingsGroup label="Volgorde" description={`${visibleCards.length} geselecteerde kaarten`} active={customizedOrder}>
+          <p className="setting-description">Verplaats kaarten omhoog of omlaag. Nieuw ingeschakelde kaarten worden achteraan toegevoegd.</p>
+          {visibleCards.length === 0 ? <p>Selecteer eerst statistiekkaarten om de volgorde aan te passen.</p> :
+            <ol className="vehicle-filter-options overview-stat-order" aria-label="Volgorde van statistieken">
+              {visibleCards.map((card, index) => <li key={card.key}>
+                <span>{index + 1}. {card.label}</span>
+                <div className="overview-stat-order-controls">
+                  <button type="button" className="button button-secondary" aria-label={`${card.label} omhoog verplaatsen`}
+                    aria-disabled={index === 0 || !settingsReady}
+                    onClick={(event) => { if (index > 0 && settingsReady) moveStatistic(card.key, index - 1, event.currentTarget); }}>Omhoog</button>
+                  <button type="button" className="button button-secondary" aria-label={`${card.label} omlaag verplaatsen`}
+                    aria-disabled={index === visibleCards.length - 1 || !settingsReady}
+                    onClick={(event) => { if (index < visibleCards.length - 1 && settingsReady) moveStatistic(card.key, index + 1, event.currentTarget); }}>Omlaag</button>
+                </div>
+              </li>)}
+            </ol>}
+          <div className="vehicle-filter-actions">
+            <button type="button" className="button button-secondary" disabled={!settingsReady}
+              onClick={() => changeStatistics(defaultOrder.map((card) => card.key))}>Standaardvolgorde</button>
+          </div>
+        </SettingsGroup>
+      </SettingsDialog>
       <div className="overview-refresh" role="status">
         <span>{loading ? "Je gegevens worden vernieuwd..." : lastUpdated
           ? `Laatst opgehaald: ${lastUpdated.toLocaleString("nl-NL", { dateStyle: "short", timeStyle: "short" })}`
@@ -92,9 +260,12 @@ export function OverviewSummary({ data, username, lastUpdated, loading, autoRefr
         <span>{autoRefresh ? `Automatisch vernieuwen: elke ${refreshMinutes} ${refreshMinutes === 1 ? "minuut" : "minuten"}` : "Automatisch vernieuwen staat uit"}</span>
       </div>
       {!balances.ok && <div className="notice notice-error" role="alert">{balances.error}</div>}
+      {statisticErrors && <div className="notice notice-error" role="alert">{statisticErrors}</div>}
+      {settingsError && <div className="notice notice-error" role="alert">{settingsError}</div>}
+      {visibleCards.length === 0 ? <div className="empty-state">Geen statistiekkaarten geselecteerd. Pas de overzichtsinstellingen aan om kaarten te tonen.</div> :
       <section className="summary-row" aria-label="Jouw statistieken">
-        {cards.map((card) => (
-          <button className="summary-card overview-stat" key={card.label} onClick={() => onNavigate(card.page)}>
+        {visibleCards.map((card) => (
+          <button className="summary-card overview-stat" key={card.label} onClick={card.onClick ?? (() => onNavigate(card.page))}>
             <span className="overview-stat-heading">
               <span className="summary-label">{card.label}</span>
               <span className="overview-stat-icon" aria-hidden="true">{card.label.slice(0, 1)}</span>
@@ -103,7 +274,7 @@ export function OverviewSummary({ data, username, lastUpdated, loading, autoRefr
             <span className="summary-hint">{card.hint}</span>
           </button>
         ))}
-      </section>
+      </section>}
       <nav className="overview-shortcuts" aria-label="Snelle acties">
         <span>Direct naar</span>
         <button className="button button-secondary" onClick={() => onNavigate("allianceInfo")}>Mijn team</button>
@@ -335,11 +506,27 @@ function App() {
     }
   }
 
-  function showVehiclesForStatus(type: number, status: number | null): void {
+  function showVehiclesForStatus(type: number | null, status: number | null): void {
     if (!changeVehicleBuildingSelection(null)) return;
     if (!changeVehicleStatusSelection({ mode: "include", statuses: [status] })) return;
     setSelectedVehicleTypeId(type);
     setPage("vehicles");
+  }
+
+  function resetVehicleFilters(): void {
+    const selection: VehicleStatusSelection = { mode: "exclude", statuses: [] };
+    try {
+      savePageSettings({
+        "mks-vehicle-status-filter": JSON.stringify(selection),
+        "mks-vehicle-building-filter": "null",
+      });
+      setVehicleStatusSelection(selection);
+      setVehicleBuildingSelection(null);
+      setVehicleStatusError("");
+      setVehicleBuildingError("");
+    } catch (cause) {
+      setVehicleStatusError(cause instanceof Error ? cause.message : "De standaardfilters konden niet worden opgeslagen.");
+    }
   }
 
   useEffect(() => {
@@ -838,9 +1025,9 @@ function App() {
           {error && <div className="notice notice-error" role="alert">{error}</div>}
           {favoritesError && (favoritesEnabled || page === "settings") && <div className="notice notice-error" role="alert">{favoritesError}</div>}
           {favoritesSettingError && <div className="notice notice-error" role="alert">{favoritesSettingError}</div>}
-          {vehicleStatusError && (page === "vehicles" || page === "vehicleUsage" || page === "buildingLocations") &&
+          {vehicleStatusError && (page === "overview" || page === "vehicles" || page === "vehicleUsage" || page === "buildingLocations") &&
             <div className="notice notice-error" role="alert">{vehicleStatusError}</div>}
-          {vehicleBuildingError && (page === "vehicles" || page === "vehicleUsage" || page === "buildingLocations") &&
+          {vehicleBuildingError && (page === "overview" || page === "vehicles" || page === "vehicleUsage" || page === "buildingLocations") &&
             <div className="notice notice-error" role="alert">{vehicleBuildingError}</div>}
           {usageError && <div className="notice notice-error" role="alert">{usageError}</div>}
           {page === "about" && <AboutPage appInfo={appInfo} />}
@@ -1002,7 +1189,10 @@ function App() {
             <>
               {signedIn && <OverviewSummary data={data} username={username} lastUpdated={lastUpdated}
                 loading={loading} autoRefresh={autoRefresh} refreshMinutes={refreshMinutes}
-                onNavigate={setPage} onRefresh={() => void refresh()} />}
+                onNavigate={(target) => {
+                  if (target === "equipments") setSelectedEquipmentType(null);
+                  setPage(target);
+                }} onRefresh={() => void refresh()} onSelectVehicleStatus={(status) => showVehiclesForStatus(null, status)} />}
               <div className="section-heading">
                 <div>
                   <h2>Gegevensbronnen</h2>
@@ -1040,6 +1230,7 @@ function App() {
             selectedType={selectedVehicleTypeId} gameVersion={gameVersion} onShowDetails={setSelectedVehicleTypeId}
             selection={vehicleStatusSelection} onSelectionChange={changeVehicleStatusSelection}
             buildingSelection={vehicleBuildingSelection} onBuildingSelectionChange={changeVehicleBuildingSelection}
+            onResetFilters={resetVehicleFilters}
             filterError={[vehicleStatusError, vehicleBuildingError].filter(Boolean).join(" ")}
             onBack={() => setSelectedVehicleTypeId(null)} />}
           {page === "vehicleUsage" && data && <VehicleUsagePage result={data.vehicles} onSelectStatus={showVehiclesForStatus} />}

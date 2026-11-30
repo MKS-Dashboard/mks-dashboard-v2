@@ -541,6 +541,28 @@ test("vehicle usage settings filter both chart views and survive reload", async 
     assert.match(markup, /<circle/);
     assert.match(markup, /TS 8\/9: Status 0: 1/);
     assert.doesNotMatch(markup, /Onbekend voertuigtype 9999: Status/);
+    open();
+    const resetDefaults = () => {
+      const modal = find(page(), (element) => element.type?.name === "VehicleUsageSettingsModal");
+      modal.type(modal.props).props.onReset();
+    };
+    const savedSettings = values.get("mks-vehicle-usage-settings");
+    const write = globalThis.localStorage.setItem;
+    globalThis.localStorage.setItem = () => { throw new Error("Reset opslaan mislukt"); };
+    resetDefaults();
+    assert.equal(values.get("mks-vehicle-usage-settings"), savedSettings);
+    assert.match(html(), /Reset opslaan mislukt/);
+    assert.match(html(), /<circle/);
+    globalThis.localStorage.setItem = write;
+    resetDefaults();
+    assert.deepEqual(JSON.parse(values.get("mks-vehicle-usage-settings")),
+      { compact: false, hiddenTypes: [], hiddenStatuses: [], hiddenCategories: [] });
+    assert.match(html(), /TS 8\/9: Status 0: 1, Ter Plaatse: 1/);
+    assert.match(html(), /Onbekend voertuigtype 9999: Status onbekend: 1/);
+    assert.doesNotMatch(html(), /<circle/);
+    state = [];
+    html();
+    assert.match(html(), /vehicle-usage-track/);
     find(page(), (element) => element.props?.children === "Normaal").props.onClick();
     assert.match(html(), /vehicle-usage-track/);
     values.set("mks-vehicle-usage-settings", '{"compact":"invalid"}');
@@ -699,6 +721,27 @@ test("progress diagram settings persist and filter both views independently", as
     data.allianceBuildings = { ok: false, error: "Team niet beschikbaar" };
     assert.match(html(), /Teamgebouwen: Team niet beschikbaar/);
     data.allianceBuildings = { ok: true, data: [] };
+    const beforeReset = new Map(values);
+    const write = globalThis.localStorage.setItem;
+    globalThis.localStorage.setItem = (key, value) => {
+      if (key === "mks-progress-view") throw new Error("Weergave resetten mislukt");
+      write(key, value);
+    };
+    settings().props.onReset();
+    assert.deepEqual(values, beforeReset);
+    assert.match(html(), /Weergave resetten mislukt/);
+    assert.match(html(), /Geen diagrammen om weer te geven/);
+    globalThis.localStorage.setItem = write;
+    settings().props.onReset();
+    assert.equal(values.get("mks-progress-view"), "normal");
+    assert.deepEqual(JSON.parse(values.get("mks-progress-includes")),
+      { beds: true, cells: true, ownSchools: true, teamSchools: true, hideEmpty: false });
+    assert.match(html(), /<h2>Ziekenhuisbedden<\/h2>/);
+    assert.match(html(), /<h2>Politie, Academie<\/h2>/);
+    state = [];
+    html();
+    assert.match(html(), /<h2>Cellen<\/h2>/);
+    click(find(page(), (element) => element.props?.children === "Compact"));
     values.set("mks-progress-includes", JSON.stringify({
       beds: true, cells: true, ownSchools: true, teamSchools: true, hideEmpty: "invalid",
     }));
@@ -921,6 +964,260 @@ test("overview welcomes players, preserves zero balances and exposes refresh sta
       credits: { ok: false, error: "HTTP 401" } } });
   assert.match(failed, /HTTP 401/);
   assert.match(failed, /Niet beschikbaar/);
+});
+
+test("overview settings validate statistic and status keys without accepting malformed selections", () => {
+  assert.deepEqual(pageData.parseOverviewStatistics('["coins","vehicles","coins"]'), ["coins", "vehicles"]);
+  assert.deepEqual(pageData.parseOverviewStatistics('["beds","freeClassrooms","vehicleStatus:42","vehicleStatus:unknown"]'),
+    ["beds", "freeClassrooms", "vehicleStatus:42", "vehicleStatus:unknown"]);
+  for (const invalid of ["{}", "null", '["equipment"]', '["vehicles",null]', "[7]", "{",
+    '["vehicleStatus:-1"]', '["vehicleStatus:1.5"]', '["vehicleStatus:01"]', '["vehicleStatus:9007199254740992"]']) {
+    assert.throws(() => pageData.parseOverviewStatistics(invalid));
+  }
+});
+
+test("saving page defaults rolls back earlier writes and reports failed recovery explicitly", () => {
+  const previousStorage = globalThis.localStorage;
+  const oldIncludes = '{"beds":false}';
+  const values = new Map([["mks-progress-includes", oldIncludes], ["mks-progress-view", "compact"]]);
+  const updates = { "mks-progress-includes": '{"beds":true}', "mks-progress-view": "normal" };
+  let failRead = false;
+  let failWrite = true;
+  let failRollback = false;
+  globalThis.localStorage = {
+    getItem(key) { if (failRead) throw new Error("Lezen mislukt"); return values.get(key) ?? null; },
+    setItem(key, value) {
+      if (failWrite && key === "mks-progress-view" || failRollback && value === oldIncludes) throw new Error("Opslaan mislukt");
+      values.set(key, value);
+    },
+    removeItem(key) { values.delete(key); },
+  };
+  try {
+    const before = new Map(values);
+    assert.throws(() => pageData.savePageSettings(updates), /Opslaan mislukt/);
+    assert.deepEqual(values, before);
+    values.delete("mks-progress-includes");
+    assert.throws(() => pageData.savePageSettings(updates), /Opslaan mislukt/);
+    assert.equal(values.has("mks-progress-includes"), false);
+    values.set("mks-progress-includes", oldIncludes);
+    failRead = true;
+    assert.throws(() => pageData.savePageSettings(updates), /Lezen mislukt/);
+    assert.deepEqual(values, before);
+    failRead = false;
+    failRollback = true;
+    assert.throws(() => pageData.savePageSettings(updates), /vorige instellingen konden niet volledig worden hersteld/);
+    failRollback = false;
+    failWrite = false;
+    pageData.savePageSettings(updates);
+    assert.deepEqual(Object.fromEntries(values), updates);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+  }
+});
+
+test("overview statistic selection and order persist and failed changes keep the previous cards", async () => {
+  const react = require("react");
+  let state = [];
+  let cursor = 0;
+  const effects = [];
+  const module = await loadModule("src/renderer/src/App.tsx", { react: {
+    ...react,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+    useEffect(effect) {
+      const index = cursor++;
+      if (!(index in state)) { state[index] = true; effects.push(effect); }
+    },
+  } });
+  const originalStorage = globalThis.localStorage;
+  const values = new Map();
+  let failRead = false;
+  let failWrite = false;
+  let destination;
+  const buildingData = [
+    { building_type: 2, patient_count: 4 },
+    { building_type: 2, patient_count: 12 },
+    { building_type: 5, prisoner_count: 1, extensions: [
+      { caption: "Gevangeniscel", available: true }, { caption: "Extra cel", available: true },
+    ] },
+    { building_type: 4, schoolings: [{}], extensions: [{ caption: "Extra klaslokaal", available: true }] },
+    { building_type: 8, schoolings: [{}, {}] },
+  ];
+  let data = {
+    vehicles: ok([
+      { vehicle_type: 1, fms_show: 1, fms_real: 4 }, { vehicle_type: 1, fms_show: 1 },
+      { vehicle_type: 1, fms_show: 4 }, { vehicle_type: 1, fms_show: 42 }, { vehicle_type: 1 },
+    ]),
+    buildings: ok(buildingData), credits: ok({ credits: 10, coins: 0 }),
+    equipments: ok([{ id: 1, equipment_type: "test", caption: "Test", building_id: 1, size: 1 }]),
+    schoolings: ok({ result: [{ running: true }, { running: false }, { running: true }] }),
+  };
+  globalThis.localStorage = {
+    getItem(key) { if (failRead) throw new Error("Lezen mislukt"); return values.get(key) ?? null; },
+    setItem(key, value) { if (failWrite) throw new Error("Opslaan mislukt"); values.set(key, value); },
+  };
+  function nodes(node) {
+    if (!node || typeof node !== "object") return [];
+    if (Array.isArray(node)) return node.flatMap(nodes);
+    return [node, ...nodes(node.props?.children)];
+  }
+  const page = () => {
+    cursor = 0;
+    const result = module.OverviewSummary({
+      data,
+      username: "Test", lastUpdated: null, loading: false, autoRefresh: false, refreshMinutes: 5,
+      onNavigate(value) { destination = value; }, onRefresh() {},
+      onSelectVehicleStatus(value) { destination = `status:${value}`; },
+    });
+    effects.splice(0).forEach((effect) => effect());
+    return nodes(result);
+  };
+  const cards = () => page().filter((node) => node.props?.className === "summary-card overview-stat");
+  const toggle = (label, checked) => page().find((node) =>
+    node.type === "label" && node.props.children[0].props.children === label)
+    .props.children[1].props.onChange({ target: { checked } });
+  const reset = () => page().find((node) => node.type?.name === "SettingsGroup").props.onReset();
+  const resetDefaults = () => page().find((node) => node.type?.name === "SettingsDialog").props.onReset();
+  const statusGroup = () => page().find((node) => node.type?.name === "SettingsGroup" && node.props.label === "Voertuigen per status");
+  const error = () => page().find((node) => node.props?.role === "alert")?.props.children;
+  const cardValue = (label) => cards().find((card) => card.key === label)?.props.children[1].props.children;
+  const move = (label, direction) => page().find((node) =>
+    node.type === "button" && node.props["aria-label"] === `${label} ${direction} verplaatsen`)
+    .props.onClick({ currentTarget: { focus() {} } });
+  try {
+    page();
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Gebouwen", "Credits", "Coins"]);
+    move("Coins", "omhoog");
+    move("Coins", "omhoog");
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Coins", "Gebouwen", "Credits"]);
+    state = [];
+    page();
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Coins", "Gebouwen", "Credits"]);
+    move("Coins", "omlaag");
+    const ordered = values.get("mks-overview-statistics");
+    failWrite = true;
+    move("Coins", "omhoog");
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Gebouwen", "Coins", "Credits"]);
+    assert.equal(values.get("mks-overview-statistics"), ordered);
+    assert.match(error(), /Opslaan mislukt/);
+    failWrite = false;
+    page().find((node) => node.type === "button" && node.props.children === "Standaardvolgorde").props.onClick();
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Gebouwen", "Credits", "Coins"]);
+    values.delete("mks-overview-statistics");
+    values.set("mks-overview-hidden-statistics", '["coins"]');
+    state = [];
+    page();
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Gebouwen", "Credits"]);
+    assert.equal(values.has("mks-overview-statistics"), false);
+    toggle("Coins", true);
+    assert.equal(cards().length, 4);
+    assert.equal(values.get("mks-overview-hidden-statistics"), '["coins"]');
+    toggle("Coins", false);
+    toggle("Voertuigen", false);
+    const saved = values.get("mks-overview-statistics");
+    state = [];
+    page();
+    assert.deepEqual(cards().map((card) => card.key), ["Gebouwen", "Credits"]);
+    cards()[0].props.onClick();
+    assert.equal(destination, "buildings");
+    failWrite = true;
+    toggle("Credits", false);
+    assert.match(error(), /Opslaan mislukt/);
+    assert.equal(cards().length, 2);
+    assert.equal(values.get("mks-overview-statistics"), saved);
+    resetDefaults();
+    assert.equal(cards().length, 2);
+    assert.equal(values.get("mks-overview-statistics"), saved);
+    reset();
+    assert.equal(cards().length, 2);
+    failWrite = false;
+    toggle("Credits", false);
+    toggle("Gebouwen", false);
+    assert.equal(cards().length, 0);
+    assert.ok(page().some((node) => node.props?.className === "empty-state" &&
+      node.props.children.includes("Geen statistiekkaarten geselecteerd")));
+    reset();
+    assert.equal(cards().length, 10);
+    assert.equal(error(), undefined);
+    state = [];
+    page();
+    assert.equal(cards().length, 10);
+    for (const [label, expected, target] of [
+      ["Equipment", "1", "equipments"], ["Vrije ziekenhuisbedden", "6", "hospitals"],
+      ["Vrije cellen", "1", "cells"], ["Lopende opleidingen", "2", "schoolings"],
+      ["Vrije klaslokalen", "1", "progressdata"], ["Bezette klaslokalen", "3", "progressdata"],
+    ]) {
+      assert.equal(cardValue(label), expected, label);
+      cards().find((card) => card.key === label).props.onClick();
+      assert.equal(destination, target);
+    }
+    for (const label of ["Vrije ziekenhuisbedden", "Vrije klaslokalen"]) {
+      assert.match(cards().find((card) => card.key === label).props.children[2].props.children, /bezetting boven capaciteit/);
+    }
+    for (const [label, expected, status] of [
+      ["Voertuigen: Uitgerukt", "2", 1], ["Voertuigen: Beschikbaar", "1", 4],
+      ["Voertuigen: Status 42", "1", 42], ["Voertuigen: Status onbekend", "1", null],
+    ]) {
+      toggle(label, true);
+      assert.equal(cardValue(label), expected);
+      cards().find((card) => card.key === label).props.onClick();
+      assert.equal(destination, `status:${status}`);
+    }
+    move("Voertuigen: Uitgerukt", "omhoog");
+    assert.equal(cards()[9].key, "Voertuigen: Uitgerukt");
+    const mixedOrder = cards().map((card) => card.key);
+    reset();
+    assert.deepEqual(cards().map((card) => card.key), mixedOrder);
+    state = [];
+    page();
+    assert.deepEqual(cards().map((card) => card.key), mixedOrder);
+    assert.equal(cardValue("Voertuigen: Status 42"), "1");
+    data = { ...data, vehicles: ok([]), buildings: ok([]), equipments: ok([]), schoolings: ok([]) };
+    for (const label of ["Vrije ziekenhuisbedden", "Vrije cellen", "Lopende opleidingen",
+      "Equipment", "Vrije klaslokalen", "Bezette klaslokalen", "Voertuigen: Status 42"]) {
+      assert.equal(cardValue(label), "0", label);
+    }
+    data = { ...data, vehicles: { ok: false, error: "Voertuigen offline" },
+      buildings: ok([{}]), equipments: { ok: false, error: "Equipment offline" }, schoolings: ok([{}]) };
+    for (const label of ["Equipment", "Vrije ziekenhuisbedden", "Vrije cellen", "Lopende opleidingen",
+      "Vrije klaslokalen", "Bezette klaslokalen", "Voertuigen: Status 42"]) {
+      assert.equal(cardValue(label), "Niet beschikbaar", label);
+    }
+    assert.match(error(), /Equipment offline/);
+    assert.match(error(), /building_type/);
+    assert.match(error(), /gestartstatus/);
+    assert.match(error(), /Voertuigen offline/);
+    page().find((node) => node.type?.name === "SettingsGroup").props.onClear();
+    statusGroup().props.onClear();
+    assert.equal(cards().length, 0);
+    assert.equal(error(), undefined);
+    data = { ...data, vehicles: ok([]), buildings: ok(buildingData), equipments: ok([]), schoolings: ok([]) };
+    reset();
+    values.set("mks-overview-statistics", '["unknown"]');
+    state = [];
+    page();
+    assert.match(error(), /overzichtsinstellingen zijn ongeldig/);
+    assert.equal(values.get("mks-overview-statistics"), '["unknown"]');
+    reset();
+    assert.equal(error(), undefined);
+    toggle("Voertuigen: Uitgerukt", true);
+    resetDefaults();
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Gebouwen", "Credits", "Coins"]);
+    state = [];
+    page();
+    assert.deepEqual(cards().map((card) => card.key), ["Voertuigen", "Gebouwen", "Credits", "Coins"]);
+    failRead = true;
+    state = [];
+    page();
+    assert.match(error(), /Lezen mislukt/);
+  } finally {
+    if (originalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = originalStorage;
+  }
 });
 
 test("about page presents version and usage privacy and remains available without signing in", () => {

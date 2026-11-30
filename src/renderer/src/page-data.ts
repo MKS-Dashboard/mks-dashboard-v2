@@ -1,5 +1,50 @@
 import { dashboardResources, type DashboardData, type DashboardResourceResult } from "../../shared/contracts";
 
+export const defaultOverviewStatistics = ["vehicles", "buildings", "credits", "coins"] as const;
+const overviewStatisticKeys = [...defaultOverviewStatistics, "equipments", "beds", "cells", "schoolings",
+  "freeClassrooms", "usedClassrooms"] as const;
+export type OverviewStatisticKey = typeof overviewStatisticKeys[number] | `vehicleStatus:${number}` | "vehicleStatus:unknown";
+
+function isOverviewStatisticKey(key: unknown): key is OverviewStatisticKey {
+  if (typeof key !== "string") return false;
+  if (overviewStatisticKeys.some((known) => known === key)) return true;
+  const status = /^vehicleStatus:(unknown|0|[1-9]\d*)$/.exec(key)?.[1];
+  return status !== undefined && (status === "unknown" || Number.isSafeInteger(Number(status)));
+}
+
+export function parseOverviewStatistics(raw: string): OverviewStatisticKey[] {
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value) || !value.every(isOverviewStatisticKey)) {
+    throw new Error("De opgeslagen overzichtsinstellingen zijn ongeldig.");
+  }
+  return [...new Set(value)];
+}
+
+export function savePageSettings(updates: Record<string, string>): void {
+  const settings = Object.entries(updates).map(([key, value]) => ({ key, value, previous: localStorage.getItem(key) }));
+  let saved = 0;
+  try {
+    for (const { key, value } of settings) {
+      localStorage.setItem(key, value);
+      saved++;
+    }
+  } catch (cause) {
+    const rollbackErrors: string[] = [];
+    for (const { key, previous } of settings.slice(0, saved).reverse()) {
+      try {
+        if (previous === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch (rollbackCause) {
+        rollbackErrors.push(`${key}: ${rollbackCause instanceof Error ? rollbackCause.message : "onbekende fout"}`);
+      }
+    }
+    if (rollbackErrors.length) {
+      throw new Error(`${cause instanceof Error ? cause.message : "Opslaan mislukt"}. De vorige instellingen konden niet volledig worden hersteld: ${rollbackErrors.join("; ")}`);
+    }
+    throw cause;
+  }
+}
+
 export type VehicleStatusSelection = {
   mode: "include" | "exclude";
   statuses: (number | null)[];

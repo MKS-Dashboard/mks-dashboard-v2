@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { recordAppIssue } from "./error-report";
 import { DataTable } from "./AccountPages";
 import { FavoriteButton } from "./favorites";
-import { read, vehicleBuildingIncluded, vehicleStatusIncluded, type VehicleBuildingSelection, type VehicleStatusSelection } from "./page-data";
+import { read, savePageSettings, vehicleBuildingIncluded, vehicleStatusIncluded, type VehicleBuildingSelection, type VehicleStatusSelection } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
   buildingOverview, buildingTypeName, capacityOverview, capacityStatus, equipmentTypeName, parseBuildings, parseEquipments, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
@@ -45,6 +45,7 @@ type VehicleListProps = {
   statusFilter?: StatusFilter;
   buildingFilter?: BuildingFilter;
   filterError?: string;
+  onResetFilters?: () => void;
 };
 
 type BuildingFilter = {
@@ -62,7 +63,7 @@ function vehicleFilterDescription(statusFilter?: StatusFilter, buildingFilter?: 
   ].filter(Boolean).join(" ");
 }
 
-function SettingsGroup({ label, description, active, onReset, onClear, children }: {
+export function SettingsGroup({ label, description, active, onReset, onClear, children }: {
   label: string; description: string; active: boolean; onReset?: () => void; onClear?: () => void; children: ReactNode;
 }) {
   return <details className="vehicle-filter-group" name="vehicle-filters">
@@ -82,8 +83,8 @@ function SettingsGroup({ label, description, active, onReset, onClear, children 
   </details>;
 }
 
-function SettingsDialog({ title, titleId, open, onClose, children }: {
-  title: string; titleId: string; open: boolean; onClose: () => void; children: ReactNode;
+export function SettingsDialog({ title, titleId, open, onClose, onReset, children }: {
+  title: string; titleId: string; open: boolean; onClose: () => void; onReset?: () => void; children: ReactNode;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -106,12 +107,13 @@ function SettingsDialog({ title, titleId, open, onClose, children }: {
     </div>
     <div className="modal-body">{children}</div>
     <div className="modal-footer">
+      {onReset && <button type="button" className="button button-secondary" onClick={onReset}>Standaard herstellen</button>}
       <button type="button" className="button-primary" onClick={() => dialogRef.current?.close()}>Sluiten</button>
     </div>
   </dialog>;
 }
 
-function VehicleFilters({ statusFilter, buildingFilter, filterError }: Pick<VehicleListProps, "statusFilter" | "buildingFilter" | "filterError">) {
+function VehicleFilters({ statusFilter, buildingFilter, filterError, onResetFilters }: Pick<VehicleListProps, "statusFilter" | "buildingFilter" | "filterError" | "onResetFilters">) {
   const [open, setOpen] = useState(false);
   const activeCount = Number(Boolean(statusFilter &&
     (statusFilter.selection.mode === "include" || statusFilter.selection.statuses.length > 0))) +
@@ -119,7 +121,8 @@ function VehicleFilters({ statusFilter, buildingFilter, filterError }: Pick<Vehi
   if (!statusFilter && !buildingFilter) return null;
   return <>
     <SettingsButton label="Instellingen voor voertuigen" activeCount={activeCount} onClick={() => setOpen(true)} />
-    <SettingsDialog title="Voertuigen filteren" titleId="vehicle-filters-title" open={open} onClose={() => setOpen(false)}>
+    <SettingsDialog title="Voertuigen filteren" titleId="vehicle-filters-title" open={open} onClose={() => setOpen(false)}
+      onReset={onResetFilters}>
       <p>Wijzigingen worden direct toegepast en bewaard.</p>
       {filterError && <Failure message={filterError} />}
       {buildingFilter?.error && <Failure message={buildingFilter.error} />}
@@ -177,7 +180,7 @@ function VehicleBuildingFilter({ filter }: { filter: BuildingFilter }) {
 }
 
 export function VehiclesSection({ result, buildingsResult, selectedType, gameVersion, selection, onSelectionChange,
-  buildingSelection, onBuildingSelectionChange, filterError, onShowDetails, onBack }: {
+  buildingSelection, onBuildingSelectionChange, filterError, onResetFilters, onShowDetails, onBack }: {
   result: DashboardResourceResult;
   buildingsResult: DashboardResourceResult;
   selectedType: number | null;
@@ -187,6 +190,7 @@ export function VehiclesSection({ result, buildingsResult, selectedType, gameVer
   buildingSelection: VehicleBuildingSelection;
   onBuildingSelectionChange: (selection: VehicleBuildingSelection) => void;
   filterError?: string;
+  onResetFilters: () => void;
   onShowDetails: (id: number) => void;
   onBack: () => void;
 }) {
@@ -222,12 +226,13 @@ export function VehiclesSection({ result, buildingsResult, selectedType, gameVer
     onChange: onBuildingSelectionChange,
   };
   return selectedType === null
-    ? <VehiclesPage result={result} vehicles={parsed.value} statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} onShowDetails={onShowDetails} />
+    ? <VehiclesPage result={result} vehicles={parsed.value} statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError}
+        onResetFilters={onResetFilters} onShowDetails={onShowDetails} />
     : <VehicleDetailsPage result={result} vehicles={parsed.value} statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError}
-        buildingsResult={buildingsResult} vehicleTypeId={selectedType} gameVersion={gameVersion} onBack={onBack} />;
+        onResetFilters={onResetFilters} buildingsResult={buildingsResult} vehicleTypeId={selectedType} gameVersion={gameVersion} onBack={onBack} />;
 }
 
-export function VehiclesPage({ result, vehicles, statusFilter, buildingFilter, filterError, onShowDetails }: VehicleListProps & {
+export function VehiclesPage({ result, vehicles, statusFilter, buildingFilter, filterError, onResetFilters, onShowDetails }: VehicleListProps & {
   onShowDetails?: (vehicleTypeId: number) => void;
 }) {
   const [search, setSearch] = useState("");
@@ -253,7 +258,7 @@ export function VehiclesPage({ result, vehicles, statusFilter, buildingFilter, f
         <div className="vehicle-list-controls">
           <input className="search-input" type="search" aria-label="Zoeken in voertuigen" placeholder="Zoek type of groep..."
             value={search} onChange={(event) => setSearch(event.target.value)} />
-          <VehicleFilters statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} />
+          <VehicleFilters statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} onResetFilters={onResetFilters} />
         </div>
       </div>
       {buildingFilter?.error && <Failure message={buildingFilter.error} />}
@@ -290,7 +295,7 @@ const vehicleStatusColors = ["#6b7280", "#2e9c67", "#2673b8", "#e09819", "#d72d3
   "#8a55aa", "#57657a", "#b65178", "#008d90", "#99621f"];
 const vehicleStatusColor = (status: number | null) =>
   status === null ? "#9aa5b1" : vehicleStatusColors[status % vehicleStatusColors.length];
-const vehicleStatusNames: Record<number, string> = {
+export const vehicleStatusNames: Record<number, string> = {
   1: "Uitgerukt",
   2: "Ter Plaatse",
   3: "Vervoer",
@@ -300,10 +305,10 @@ const vehicleStatusNames: Record<number, string> = {
   7: "Spraakaanvraag",
   9: "Wachtend op transport",
 };
-const vehicleStatusLabel = (status: number | null) =>
+export const vehicleStatusLabel = (status: number | null) =>
   status === null ? "Status onbekend" : vehicleStatusNames[status] ?? `Status ${status}`;
 
-function SettingsButton({ label, onClick, activeCount = 0 }: { label: string; onClick: () => void; activeCount?: number }) {
+export function SettingsButton({ label, onClick, activeCount = 0 }: { label: string; onClick: () => void; activeCount?: number }) {
   const description = `${label}${activeCount > 0 ? ` (${activeCount} actief)` : ""}`;
   return <button type="button" className="settings-button" title={description} onClick={onClick} aria-label={description} aria-haspopup="dialog">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -326,7 +331,8 @@ function VehicleUsageSettingsModal({ settings, types, onChange, error, onClose }
     .sort((a, b) => a === null ? 1 : b === null ? -1 : a - b);
   const toggle = <T,>(hidden: T[], value: T, shown: boolean): T[] =>
     shown ? hidden.filter((item) => item !== value) : [...hidden, value];
-  return <SettingsDialog title="Instellingen voertuiggebruik" titleId="vehicle-usage-settings-title" open onClose={onClose}>
+  return <SettingsDialog title="Instellingen voertuiggebruik" titleId="vehicle-usage-settings-title" open onClose={onClose}
+    onReset={() => onChange(defaultVehicleUsageSettings)}>
     <p>Kies welke hulpdiensten, statussen en voertuigtypen worden weergegeven.</p>
     {error && <Failure message={error} />}
     <SettingsGroup label="Hulpdiensten" active={settings.hiddenCategories.length > 0}
@@ -476,7 +482,7 @@ export function VehicleUsagePage({ result, onSelectStatus }: {
   </div>;
 }
 
-export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter, buildingFilter, filterError, buildingsResult, vehicleTypeId, gameVersion = "brandweer", onBack }: VehicleListProps & {
+export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter, buildingFilter, filterError, onResetFilters, buildingsResult, vehicleTypeId, gameVersion = "brandweer", onBack }: VehicleListProps & {
   buildingsResult: DashboardResourceResult;
   vehicleTypeId: number;
   gameVersion?: "brandweer" | "politie";
@@ -516,7 +522,7 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
           <p>Je hebt {count(vehicles.length)} voertuigen van dit type{filterDescription ? ` ${filterDescription}` : ""}.</p>
         </div>
         <div className="vehicle-list-controls">
-          <VehicleFilters statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} />
+          <VehicleFilters statusFilter={statusFilter} buildingFilter={buildingFilter} filterError={filterError} onResetFilters={onResetFilters} />
           {onBack && <button className="back-button" onClick={onBack}>Terug naar overzicht</button>}
         </div>
       </div>
@@ -671,13 +677,14 @@ const defaultProgressIncludes: ProgressIncludes = {
   beds: true, cells: true, ownSchools: true, teamSchools: true, hideEmpty: false,
 };
 
-function ProgressSettingsModal({ includes, onChange, error, onClose }: {
+function ProgressSettingsModal({ includes, onChange, onReset, error, onClose }: {
   includes: ProgressIncludes;
   onChange: (key: keyof ProgressIncludes, value: boolean) => void;
+  onReset: () => void;
   error: string;
   onClose: () => void;
 }) {
-  return <SettingsDialog title="Instellingen Progressdata" titleId="progress-settings-title" open onClose={onClose}>
+  return <SettingsDialog title="Instellingen Progressdata" titleId="progress-settings-title" open onClose={onClose} onReset={onReset}>
     <p>Kies welke diagrammen worden weergegeven.</p>
     {error && <Failure message={error} />}
     <SettingsGroup label="Weergave" active={includes.hideEmpty}
@@ -768,6 +775,20 @@ export function ProgressPage({ data }: { data: DashboardData }) {
       setViewError(cause instanceof Error ? cause.message : "De Progressdata-weergave kon niet worden opgeslagen.");
     }
   }
+  function resetSettings(): void {
+    try {
+      savePageSettings({
+        "mks-progress-includes": JSON.stringify(defaultProgressIncludes),
+        "mks-progress-view": "normal",
+      });
+      setIncludes(defaultProgressIncludes);
+      setCompact(false);
+      setIncludesError("");
+      setViewError("");
+    } catch (cause) {
+      setIncludesError(cause instanceof Error ? cause.message : "De standaardinstellingen voor Progressdata konden niet worden opgeslagen.");
+    }
+  }
   const own = read(data.buildings, parseBuildings);
   const alliance = read(data.allianceBuildings, parseBuildings);
   const ownCapacity = own.ok ? capacityOverview(own.value) : null;
@@ -798,7 +819,8 @@ export function ProgressPage({ data }: { data: DashboardData }) {
       {viewError && <Failure message={viewError} />}
     </div>
     {showSettings
-      ? <ProgressSettingsModal includes={includes} onChange={changeIncludes} error={includesError} onClose={() => setShowSettings(false)} />
+      ? <ProgressSettingsModal includes={includes} onChange={changeIncludes} onReset={resetSettings}
+          error={[includesError, viewError].filter(Boolean).join(" ")} onClose={() => setShowSettings(false)} />
       : includesError && <Failure message={includesError} />}
     {!own.ok && <Failure message={`Eigen gebouwen: ${own.error}`} />}
     {!alliance.ok && <Failure message={`Teamgebouwen: ${alliance.error}`} />}

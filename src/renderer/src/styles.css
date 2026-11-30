@@ -951,6 +951,13 @@ input:focus-visible {
   background: linear-gradient(115deg, #fff, #fff1f1);
 }
 
+.overview-welcome-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
 .overview-welcome h2 {
   margin: 10px 0;
   color: #1c2a3d;
@@ -1010,6 +1017,41 @@ input:focus-visible {
 
 .overview-stat strong {
   overflow-wrap: anywhere;
+}
+
+.overview-stat-order {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overview-stat-order > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.overview-stat-order > li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.overview-stat-order-controls {
+  display: flex;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.overview-stat-order-controls .button {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+
+.overview-stat-order-controls .button[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .overview-shortcuts {
