@@ -1262,6 +1262,120 @@ test("team overview presents finance and members without JSON", () => {
   assert.equal(html.includes("<pre"), false);
 });
 
+test("building inventory uses standplaats and storage building, not equipment vehicle assignments", () => {
+  const vehiclesResult = ok([
+    { id: 10, building_id: 7, vehicle_type: 1, caption: "Eigen wagen", fms_show: 4 },
+    { id: 11, building_id: 8, vehicle_type: 1, caption: "Externe wagen", fms_show: 2 },
+    { id: 12, building_id: 7, vehicle_type: 9999 },
+    { id: 13, vehicle_type: 1, caption: "Zonder standplaats" },
+  ]);
+  const props = {
+    building: { id: 7, name: "Kazerne Noord" }, vehiclesResult, gameVersion: "politie",
+    equipmentsResult: ok([
+      equipmentItem(43, { vehicle_id: 11, assigned_vehicle_id: 10 }),
+      equipmentItem(44, { building_id: 8, vehicle_id: 10, caption: "Andere opslag" }),
+      equipmentItem(45, { equipment_type: "new_type", caption: "", assigned_vehicle_id: 999 }),
+    ]),
+    onBack() {},
+  };
+  const html = render(dashboardPages.BuildingInventoryPage, props);
+  assert.match(html, /Kazerne Noord/);
+  assert.match(html, /Eigen wagen/);
+  assert.match(html, /Type 9999/);
+  assert.match(html, /Status onbekend/);
+  assert.match(html, /Beschikbaar/);
+  assert.match(html, /<td>Externe wagen<\/td><td>Eigen wagen<\/td>/);
+  assert.match(html, /Onbekend type \(new_type\)/);
+  assert.match(html, /Voertuig 999/);
+  assert.doesNotMatch(html, /Andere opslag|Zonder standplaats/);
+  assert.equal((html.match(/Open voertuig /g) ?? []).length, 2);
+  assert.match(html, /Zoeken in Voertuigen bij dit gebouw/);
+  assert.match(html, /Zoeken in Equipment bij dit gebouw/);
+  const actions = [];
+  const tree = dashboardPages.BuildingInventoryPage({ ...props,
+    onShowVehicleDetails: (id) => actions.push(id), onShowEquipmentDetails: (type) => actions.push(type) });
+  const tables = [];
+  const visit = (element) => {
+    if (!element || typeof element !== "object") return;
+    if (element.type?.name === "DataTable") tables.push(element);
+    require("react").Children.toArray(element.props?.children).forEach(visit);
+  };
+  visit(tree);
+  assert.equal(tables[0].props.rows[0].url, "https://politie.meldkamerspel.com/vehicles/10");
+  tables[0].props.rows[0].onDetails();
+  tables[1].props.rows[0].onDetails();
+  assert.deepEqual(actions, [1, "bomb_disposal_robot"]);
+});
+
+test("building inventory distinguishes empty, unavailable and malformed sources independently", () => {
+  const props = { building: { id: 7 }, vehiclesResult: ok([]), equipmentsResult: ok([]), onBack() {} };
+  const html = render(dashboardPages.BuildingInventoryPage, props);
+  assert.match(html, /Geen voertuigen aan dit gebouw gekoppeld/);
+  assert.match(html, /Geen equipment aan dit gebouw gekoppeld/);
+  const failedVehicles = render(dashboardPages.BuildingInventoryPage, { ...props,
+    vehiclesResult: { ok: false, error: "Voertuig API offline" },
+    equipmentsResult: ok([equipmentItem(43, { vehicle_id: 10 })]),
+  });
+  assert.match(failedVehicles, /Voertuigen konden niet worden geladen: Voertuig API offline/);
+  assert.match(failedVehicles, /Voertuignamen bij equipment zijn niet beschikbaar/);
+  assert.match(failedVehicles, /Voertuig 10/);
+  assert.match(failedVehicles, /Robot/);
+  assert.doesNotMatch(failedVehicles, /Geen voertuigen aan dit gebouw gekoppeld/);
+  const failedEquipment = render(dashboardPages.BuildingInventoryPage, { ...props,
+    vehiclesResult: ok([{ id: 10, building_id: 7, vehicle_type: 1, caption: "Werkende wagen" }]),
+    equipmentsResult: { ok: false, error: "Equipment API offline" },
+  });
+  assert.match(failedEquipment, /Werkende wagen/);
+  assert.match(failedEquipment, /Equipment kon niet worden geladen: Equipment API offline/);
+  assert.doesNotMatch(failedEquipment, /Geen equipment aan dit gebouw gekoppeld/);
+  const malformed = render(dashboardPages.BuildingInventoryPage, { ...props,
+    vehiclesResult: ok({}), equipmentsResult: ok([{}]),
+  });
+  assert.match(malformed, /Voertuigen konden niet worden geladen/);
+  assert.match(malformed, /Equipment kon niet worden geladen/);
+  const noId = render(dashboardPages.BuildingInventoryPage, { ...props, building: {} });
+  assert.match(noId, /Dit gebouw heeft geen ID/);
+  assert.doesNotMatch(noId, /Geen voertuigen aan dit gebouw gekoppeld|Gebouw undefined/);
+});
+
+test("own building locations open inventory, return to overview and handle removed buildings", async () => {
+  const react = require("react");
+  const state = [];
+  let cursor = 0;
+  const pages = await loadModule("src/renderer/src/DashboardPages.tsx", { react: {
+    ...react,
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], (value) => { state[index] = value; }];
+    },
+  } });
+  const props = {
+    result: ok([{ id: 7, caption: "Kazerne Noord", building_type: 0 }, { caption: "Zonder ID", building_type: 0 }]),
+    vehiclesResult: ok([]), equipmentsResult: ok([]),
+  };
+  const page = () => { cursor = 0; return pages.BuildingLocationsPage(props); };
+  const locations = react.Children.toArray(page().props.children).find((child) => child.props?.title === "Gebouwlocaties");
+  assert.equal(locations.props.rows[1].onDetails, undefined);
+  locations.props.rows[0].onDetails();
+  let details = page();
+  assert.equal(details.props.building.id, 7);
+  assert.equal(details.props.vehiclesResult, props.vehiclesResult);
+  details.props.onBack();
+  assert.match(renderToStaticMarkup(page()), /Gebouwlocaties/);
+  locations.props.rows[0].onDetails();
+  props.result = ok([]);
+  assert.match(renderToStaticMarkup(page()), /Dit gebouw is niet meer beschikbaar/);
+  for (const alliance of [false, true]) {
+    assert.doesNotMatch(render(dashboardPages.BuildingsPage, { ...props, alliance }), /Gebouwlocaties/);
+  }
+  assert.ok(navigation.navigationGroups.find((group) => group.label === "Gebouwen").pages.includes("buildingLocations"));
+  assert.equal(navigation.pageAllowed("buildingLocations", false, "stable", false, false), false);
+  assert.equal(navigation.pageAllowed("buildingLocations", true, "stable", false, false), true);
+  assert.match(render(dashboardPages.BuildingLocationsPage, { ...props, result: ok([]) }), /Geen gebouwen in bezit/);
+  assert.match(render(dashboardPages.BuildingLocationsPage, { ...props, result: { ok: false, error: "Gebouwen offline" } }), /Gebouwen offline/);
+});
+
 test("building details show names, active specializations and accurate local capacity", () => {
   const result = ok([
     { id: 10, caption: "Centraal ziekenhuis", building_type: 2, patient_count: 7, level: 3,

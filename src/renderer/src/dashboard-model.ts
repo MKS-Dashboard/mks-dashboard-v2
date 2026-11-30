@@ -4,6 +4,7 @@ import values from "./data/vehicle-values.json" with { type: "json" };
 import buildings from "./data/buildings.json" with { type: "json" };
 import specializations from "./data/specializations.json" with { type: "json" };
 import schools from "./data/schools.json" with { type: "json" };
+import equipments from "./data/equipments.json" with { type: "json" };
 
 const catalog = { vehicles, groups, values, buildings, specializations, schools };
 
@@ -328,4 +329,8 @@ export function capacityOverview(buildings: Building[], alliance = false) {
 export function getVehicleTypeInfo(typeId: number): { id: number; name: string; description: string } | null {
   const vehicleType = catalog.vehicles.find((v) => v.id === typeId);
   return vehicleType ? { id: vehicleType.id, name: vehicleType.name, description: vehicleType.description } : null;
+}
+
+export function equipmentTypeName(type: string): string {
+  return equipments.find((item) => item.id === type)?.name ?? `Onbekend type (${type})`;
 }

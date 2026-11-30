@@ -2,7 +2,7 @@ import type { DashboardResourceResult } from "../../shared/contracts";
 import { DataTable } from "./AccountPages";
 import { Failure } from "./DashboardPages";
 import { read } from "./page-data";
-import { parseBuildings, parseEquipments, parseVehicles, vehicleCategoryInfo } from "./dashboard-model";
+import { equipmentTypeName, parseBuildings, parseEquipments, parseVehicles, vehicleCategoryInfo } from "./dashboard-model";
 import catalog from "./data/equipments.json";
 
 export function EquipmentsPage({ result, buildingsResult, vehiclesResult, selectedType = null, onShowDetails, onBack }: {
@@ -19,7 +19,6 @@ export function EquipmentsPage({ result, buildingsResult, vehiclesResult, select
   if (!parsed.ok) return <Failure message={parsed.error} />;
   const buildingNames = new Map(buildings.ok ? buildings.value.map((item) => [item.id, item.name]) : []);
   const vehicleNames = new Map(vehicles.ok ? vehicles.value.map((item) => [item.id, item.name]) : []);
-  const equipmentName = (type: string) => catalog.find((item) => item.id === type)?.name ?? `Onbekend type (${type})`;
   const vehicleName = (id: number | null) => id === null ? "Niet gekoppeld" : vehicleNames.get(id) || `Voertuig ${id}`;
   const items = selectedType === null ? parsed.value : parsed.value.filter((item) => item.type === selectedType);
   const types = new Map<string, { count: number; loaded: number; assigned: number; size: number }>();
@@ -47,7 +46,7 @@ export function EquipmentsPage({ result, buildingsResult, vehiclesResult, select
     <div className="report-page">
       <div className="section-heading">
         <div>
-          <h2>{selectedType === null ? `Je hebt ${items.length.toLocaleString("nl-NL")} equipmentitems in totaal.` : equipmentName(selectedType)}</h2>
+          <h2>{selectedType === null ? `Je hebt ${items.length.toLocaleString("nl-NL")} equipmentitems in totaal.` : equipmentTypeName(selectedType)}</h2>
           {selectedType !== null && <p>Je hebt {items.length.toLocaleString("nl-NL")} equipmentitems van dit type.</p>}
           <p>Aantallen per type, opslaglocaties en voertuigkoppelingen. Grootte is de capaciteit die equipment inneemt.</p>
         </div>
@@ -58,7 +57,7 @@ export function EquipmentsPage({ result, buildingsResult, vehiclesResult, select
           tone={category.tone}
           headers={["Type", "Aantal", "In voertuig", "Toegewezen aan voertuig", "Totale grootte"]}
           rows={category.types.map(([type, row]) => ({
-            cells: [equipmentName(type), row.count, row.loaded, row.assigned, row.size],
+            cells: [equipmentTypeName(type), row.count, row.loaded, row.assigned, row.size],
             onDetails: onShowDetails ? () => onShowDetails(type) : undefined,
           }))} />
       </div>)}
@@ -69,7 +68,7 @@ export function EquipmentsPage({ result, buildingsResult, vehiclesResult, select
       <DataTable title="Equipmentitems"
         headers={["ID", "Naam", "Type", "Gebouw", "In voertuig", "Toegewezen voertuig", "Grootte"]}
         rows={items.map((item) => ({
-          cells: [item.id, item.name || equipmentName(item.type), equipmentName(item.type),
+          cells: [item.id, item.name || equipmentTypeName(item.type), equipmentTypeName(item.type),
             buildingNames.get(item.buildingId) || `Gebouw ${item.buildingId}`,
             vehicleName(item.vehicleId), vehicleName(item.assignedVehicleId), item.size],
         }))} />

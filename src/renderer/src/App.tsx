@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { BuildingsPage, ProgressPage, VehiclesSection, VehicleUsagePage } from "./DashboardPages";
+import { BuildingLocationsPage, BuildingsPage, ProgressPage, VehiclesSection, VehicleUsagePage } from "./DashboardPages";
 import { accountUsername, dashboardSessionStatus, parseVehicleStatusSelection, read, type VehicleStatusSelection } from "./page-data";
 import { schoolingRecords } from "./schoolings";
 import { defaultRefreshMinutes, parseRefreshMinutes, refreshCountdown, refreshDue } from "./refresh-interval";
@@ -754,7 +754,7 @@ function App() {
 
         <section className="content">
           {error && <div className="notice notice-error" role="alert">{error}</div>}
-          {vehicleStatusError && (page === "vehicles" || page === "vehicleUsage") &&
+          {vehicleStatusError && (page === "vehicles" || page === "vehicleUsage" || page === "buildingLocations") &&
             <div className="notice notice-error" role="alert">{vehicleStatusError}</div>}
           {usageError && <div className="notice notice-error" role="alert">{usageError}</div>}
           {page === "about" && <AboutPage appInfo={appInfo} />}
@@ -945,6 +945,17 @@ function App() {
             onBack={() => setSelectedVehicleTypeId(null)} />}
           {page === "vehicleUsage" && data && <VehicleUsagePage result={data.vehicles} onSelectStatus={showVehiclesForStatus} />}
           {page === "buildings" && data && <BuildingsPage result={data.buildings} />}
+          {page === "buildingLocations" && data && <BuildingLocationsPage result={data.buildings}
+            vehiclesResult={data.vehicles} equipmentsResult={data.equipments} gameVersion={gameVersion}
+            onShowVehicleDetails={(type) => {
+              if (!changeVehicleStatusSelection({ mode: "exclude", statuses: [] })) return;
+              setSelectedVehicleTypeId(type);
+              setPage("vehicles");
+            }}
+            onShowEquipmentDetails={(type) => {
+              setSelectedEquipmentType(type);
+              setPage("equipments");
+            }} />}
           {page === "allianceBuildings" && data && <BuildingsPage result={data.allianceBuildings} alliance />}
           {page === "progressdata" && data && <ProgressPage data={data} />}
           {page === "credits" && data && <AccountPage result={data.credits} />}

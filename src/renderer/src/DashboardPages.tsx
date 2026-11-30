@@ -4,8 +4,8 @@ import { DataTable } from "./AccountPages";
 import { read, vehicleStatusIncluded, type VehicleStatusSelection } from "./page-data";
 import type { DashboardData, DashboardResourceResult } from "../../shared/contracts";
 import {
-  buildingOverview, capacityOverview, parseBuildings, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
-  type Capacity,
+  buildingOverview, capacityOverview, equipmentTypeName, parseBuildings, parseEquipments, parseVehicleUsage, vehicleOverview, vehicleUsage, getVehicleTypeInfo,
+  type Building, type Capacity,
 } from "./dashboard-model";
 
 const count = (value: number) => value.toLocaleString("nl-NL");
@@ -402,6 +402,87 @@ export function VehicleDetailsPage({ result, vehicles: allVehicles, statusFilter
         })} />
     </div>
   );
+}
+
+export function BuildingInventoryPage({ building, vehiclesResult, equipmentsResult, gameVersion = "brandweer",
+  onShowVehicleDetails, onShowEquipmentDetails, onBack }: {
+  building: Building;
+  vehiclesResult: DashboardResourceResult;
+  equipmentsResult: DashboardResourceResult;
+  gameVersion?: "brandweer" | "politie";
+  onShowVehicleDetails?: (type: number) => void;
+  onShowEquipmentDetails?: (type: string) => void;
+  onBack: () => void;
+}) {
+  const vehicles = read(vehiclesResult, parseVehicleUsage);
+  const equipments = read(equipmentsResult, parseEquipments);
+  const vehicleNames = new Map(vehicles.ok ? vehicles.value.map((vehicle) => [vehicle.id,
+    vehicle.name || getVehicleTypeInfo(vehicle.type)?.name || `Type ${vehicle.type}`]) : []);
+  const vehicleName = (id: number | null) => id === null ? "Niet gekoppeld" : vehicleNames.get(id) || `Voertuig ${id}`;
+  const baseUrl = gameVersion === "politie" ? "https://politie.meldkamerspel.com" : "https://meldkamerspel.com";
+  return <div className="report-page">
+    <div className="section-heading">
+      <div><h2>{building.name || (building.id === undefined ? "Gebouwdetails" : `Gebouw ${building.id}`)}</h2><p>Voertuigen en equipment met dit gebouw als standplaats of opslaglocatie.</p></div>
+      <button className="back-button" onClick={onBack}>Terug naar overzicht</button>
+    </div>
+    {building.id === undefined ? <Failure message="Dit gebouw heeft geen ID; gekoppelde voertuigen en equipment kunnen niet worden bepaald." /> : <>
+      {vehicles.ok ? <DataTable title="Voertuigen bij dit gebouw" headers={["ID", "Naam", "Type", "Status"]}
+        linkColumn={0} separateLinkButton rawColumns={[0]} empty="Geen voertuigen aan dit gebouw gekoppeld."
+        rows={vehicles.value.filter((vehicle) => vehicle.buildingId === building.id).map((vehicle) => ({
+          cells: [vehicle.id ?? "—", vehicle.name || getVehicleTypeInfo(vehicle.type)?.name || `Type ${vehicle.type}`,
+            getVehicleTypeInfo(vehicle.type)?.name || `Type ${vehicle.type}`, vehicleStatusLabel(vehicle.status)],
+          url: vehicle.id === undefined ? undefined : `${baseUrl}/vehicles/${vehicle.id}`,
+          onDetails: onShowVehicleDetails ? () => onShowVehicleDetails(vehicle.type) : undefined,
+        }))} /> : <Failure message={`Voertuigen konden niet worden geladen: ${vehicles.error}`} />}
+      {equipments.ok ? <>
+        {!vehicles.ok && <p>Voertuignamen bij equipment zijn niet beschikbaar; voertuig-ID's worden getoond.</p>}
+        <DataTable title="Equipment bij dit gebouw" headers={["ID", "Naam", "Type", "In voertuig", "Toegewezen voertuig", "Grootte"]}
+          rawColumns={[0]} empty="Geen equipment aan dit gebouw gekoppeld."
+          rows={equipments.value.filter((item) => item.buildingId === building.id).map((item) => ({
+            cells: [item.id, item.name || equipmentTypeName(item.type), equipmentTypeName(item.type),
+              vehicleName(item.vehicleId), vehicleName(item.assignedVehicleId), item.size],
+            onDetails: onShowEquipmentDetails ? () => onShowEquipmentDetails(item.type) : undefined,
+          }))} />
+      </> : <Failure message={`Equipment kon niet worden geladen: ${equipments.error}`} />}
+    </>}
+  </div>;
+}
+
+export function BuildingLocationsPage({ result, vehiclesResult, equipmentsResult, gameVersion,
+  onShowVehicleDetails, onShowEquipmentDetails }: {
+  result: DashboardResourceResult;
+  vehiclesResult: DashboardResourceResult;
+  equipmentsResult: DashboardResourceResult;
+  gameVersion?: "brandweer" | "politie";
+  onShowVehicleDetails?: (type: number) => void;
+  onShowEquipmentDetails?: (type: string) => void;
+}) {
+  const [selectedBuildingId, setSelectedBuildingId] = useState<number | null>(null);
+  const parsed = read(result, parseBuildings);
+  if (!parsed.ok) return <Failure message={parsed.error} />;
+  if (selectedBuildingId !== null) {
+    const building = parsed.value.find((item) => item.id === selectedBuildingId);
+    if (!building) return <div className="report-page">
+      <button className="back-button" onClick={() => setSelectedBuildingId(null)}>Terug naar overzicht</button>
+      <Failure message="Dit gebouw is niet meer beschikbaar in de opgehaalde gegevens." />
+    </div>;
+    return <BuildingInventoryPage key={selectedBuildingId} building={building}
+      vehiclesResult={vehiclesResult} equipmentsResult={equipmentsResult}
+      gameVersion={gameVersion} onShowVehicleDetails={onShowVehicleDetails} onShowEquipmentDetails={onShowEquipmentDetails}
+      onBack={() => setSelectedBuildingId(null)} />;
+  }
+  return <div className="report-page">
+    <p>Kies een gebouw om de voertuigen en het equipment op deze locatie te bekijken.</p>
+    <DataTable title="Gebouwlocaties" headers={["Naam", "ID"]} rawColumns={[1]}
+      empty="Geen gebouwen in bezit."
+      rows={parsed.value.map((building) => {
+        const id = building.id;
+        return {
+          cells: [building.name || (id === undefined ? "Naam niet beschikbaar" : `Gebouw ${id}`), id ?? "Niet beschikbaar"],
+          onDetails: id === undefined ? undefined : () => setSelectedBuildingId(id),
+        };
+      })} />
+  </div>;
 }
 
 export function BuildingsPage({ result, alliance = false }: { result: DashboardResourceResult; alliance?: boolean }) {

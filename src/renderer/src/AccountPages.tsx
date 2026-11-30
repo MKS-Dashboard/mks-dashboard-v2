@@ -14,11 +14,12 @@ type Row = { cells: Scalar[]; sortValues?: Record<number, number | null>; url?: 
 const format = (value: Scalar) => typeof value === "number" ? value.toLocaleString("nl-NL", { maximumFractionDigits: 2 }) : value;
 
 export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0, initialDescending = false, tone = "",
-  separateLinkButton = false, rawColumns = [] }: {
+  separateLinkButton = false, rawColumns = [], empty = "Geen resultaten gevonden." }: {
   title: string; headers: string[]; rows: Row[]; linkColumn?: number; initialColumn?: number; initialDescending?: boolean;
   tone?: string;
   separateLinkButton?: boolean;
   rawColumns?: number[];
+  empty?: string;
 }) {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState({ column: initialColumn, descending: initialDescending });
@@ -44,7 +45,7 @@ export function DataTable({ title, headers, rows, linkColumn, initialColumn = 0,
       <input type="search" className="search-input" aria-label={`Zoeken in ${title}`} placeholder="Zoeken..."
         value={search} onChange={(event) => setSearch(event.target.value)} /></div>
     {linkError && <Failure message={linkError} />}
-    {visible.length === 0 ? <div className="empty-state">Geen resultaten gevonden.</div> :
+    {visible.length === 0 ? <div className="empty-state">{rows.length === 0 ? empty : "Geen resultaten gevonden."}</div> :
       <div className="table-scroll"><table><thead><tr>{headers.map((header, column) =>
         <th key={header} aria-sort={sort.column !== column ? "none" : sort.descending ? "descending" : "ascending"}>
           <button className="table-sort" onClick={() => setSort({
